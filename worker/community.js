@@ -199,7 +199,7 @@ export async function submit(db, kind, body) {
   const contactQueries = []
   let key, person
   if (memberId) {
-    const verified = await lookup(db, memberId, false)
+    const verified = await lookup(db, memberId, kind, body.memberContact)
     key = verified.userId
     person = '?'
   } else {

@@ -4,29 +4,49 @@ import { digest, field, hex, query, requireThat } from './common.js'
 // The GET button sends the private ID in a POST body, never in a URL.
 // Use a random verifier independent of the printable membership reference.
 const newCode = () => hex(crypto.getRandomValues(new Uint8Array(16)))
-const invalid = 'Check your full Member ID or leave it blank to fill in the form manually.'
+const invalid =
+  'Check your Member ID and registered email or phone, or clear the ID to enter details manually.'
 
-export async function lookup(db, memberId, includeAddress) {
-  const match = /^(TAGS-[a-f0-9]{10})\.([a-f0-9]{32})$/i.exec(field(memberId, 'Member ID', 80))
+function matchesContact(value, person) {
+  const contact = field(value, 'registered email or phone', 254, false)
+  if (contact.includes('@')) return contact.toLowerCase() === person.email?.trim().toLowerCase()
+  if (!/^[\d\s()+.-]+$/.test(contact)) return false
+  const phone = (number) => (number || '').replace(/[\s()+.-]/g, '').replace(/^1(?=\d{10}$)/, '')
+  const digits = phone(contact)
+  return /^\d{7,15}$/.test(digits) && digits === phone(person.phone)
+}
+
+export async function lookup(db, memberId, kind, memberContact) {
+  const match = /^(TAGS-[a-f0-9]{10})(?:\.([a-f0-9]{32}))?$/i.exec(field(memberId, 'Member ID', 80))
   requireThat(match, invalid, 404)
+  const code = match[2]
+  // Short IDs can link public event and pledge forms only. They never authorize
+  // a membership renewal, address lookup, or a fallback for an invalid long code.
+  if (!code) requireThat(['volunteers', 'rsvps', 'pledges'].includes(kind) && memberContact, invalid, 404)
   const person = await query(
     db,
     `SELECT u.id AS userId,u.first_name AS firstName,u.last_name AS lastName,
     u.email,u.phone,a.street1,a.street2,a.city,a.county,a.state,a.zip,a.country
     FROM member_cards c JOIN users u ON c.user_id=u.id
     LEFT JOIN addresses a ON a.id=c.autofill_address_id
-    WHERE c.member_ref=? AND c.lookup_hash=? AND (
+    WHERE c.member_ref=? AND ${code ? 'c.lookup_hash=?' : 'c.lookup_hash IS NOT NULL'} AND (
       EXISTS(SELECT 1 FROM memberships WHERE user_id=u.id AND status IN ('pending','approved'))
       OR EXISTS(SELECT 1 FROM user_roles r JOIN roles ON roles.id=r.role_id WHERE r.user_id=u.id AND roles.name='Member')
     )`,
     match[1].toUpperCase(),
-    await digest(match[2].toLowerCase()),
+    ...(code ? [await digest(code.toLowerCase())] : []),
   ).first()
-  requireThat(person, invalid, 404)
+  requireThat(person && (code || matchesContact(memberContact, person)), invalid, 404)
   const { userId, firstName, lastName, email, phone, ...address } = person
   return {
     userId,
-    contact: { firstName, lastName, email, phone, ...(includeAddress && address.street1 ? { address } : {}) },
+    contact: {
+      firstName,
+      lastName,
+      email,
+      phone,
+      ...(kind === 'memberships' && address.street1 ? { address } : {}),
+    },
   }
 }
 

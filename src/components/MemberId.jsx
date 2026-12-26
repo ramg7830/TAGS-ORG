@@ -3,6 +3,7 @@ import { Copy, Check, ChevronDown } from 'lucide-react'
 import { api } from '../api'
 
 export function MemberReceipt({ memberId }) {
+  const fullCode = memberId.includes('.')
   const [copied, setCopied] = useState(false)
   const input = useRef(null)
   async function copy() {
@@ -16,7 +17,7 @@ export function MemberReceipt({ memberId }) {
   }
   return (
     <div className="id-receipt">
-      <label htmlFor="new-member-id">Save your private Member ID</label>
+      <label htmlFor="new-member-id">{fullCode ? 'Private autofill code' : 'Save your Member ID'}</label>
       <div className="id-row">
         <input ref={input} id="new-member-id" readOnly value={memberId} onFocus={(e) => e.target.select()} />
         <button className="button button-green" type="button" onClick={copy}>
@@ -25,8 +26,9 @@ export function MemberReceipt({ memberId }) {
         </button>
       </div>
       <p>
-        Keep the full code private. Anyone with it can fill in your contact details and address. Save it
-        before leaving this screen.
+        {fullCode
+          ? 'Keep the full code private. Anyone with it can retrieve your contact details and address.'
+          : 'Keep your ID private. Use it with your registered email or phone to fill in RSVP, volunteer and contribution forms.'}
       </p>
     </div>
   )
@@ -34,14 +36,25 @@ export function MemberReceipt({ memberId }) {
 
 export function MemberLookup({ kind, profile, onLoad, busy, looking, setLooking }) {
   const [id, setId] = useState('')
+  const [contact, setContact] = useState('')
+  const contactInput = useRef(null)
+  const shortId = /^TAGS-[a-f0-9]{10}$/i.test(id.trim())
   const [error, setError] = useState('')
   async function get() {
     if (looking || busy || !id.trim()) return
+    if (shortId && !contact.trim()) {
+      contactInput.current?.focus()
+      return
+    }
     setLooking(true)
     setError('')
     try {
-      const contact = await api('member-lookup', 'POST', { memberId: id.trim(), kind })
-      onLoad(contact)
+      const details = await api('member-lookup', 'POST', {
+        memberId: id.trim(),
+        kind,
+        memberContact: shortId ? contact.trim() : undefined,
+      })
+      onLoad(details)
     } catch (e) {
       setError(e.message)
     } finally {
@@ -50,6 +63,7 @@ export function MemberLookup({ kind, profile, onLoad, busy, looking, setLooking 
   }
   function reset() {
     setId('')
+    setContact('')
     setError('')
     if (profile) onLoad(null)
   }
@@ -63,12 +77,13 @@ export function MemberLookup({ kind, profile, onLoad, busy, looking, setLooking 
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}
-          placeholder="Paste your full Member ID"
+          placeholder="TAGS-XXXXXXXXXX"
           maxLength={80}
           value={id}
           readOnly={!!profile || looking || busy}
           onChange={(e) => {
             setId(e.target.value)
+            setContact('')
             setError('')
           }}
           onKeyDown={(e) => {
@@ -93,6 +108,32 @@ export function MemberLookup({ kind, profile, onLoad, busy, looking, setLooking 
           </button>
         )}
       </div>
+      {shortId && (
+        <label className="member-contact" hidden={!!profile}>
+          Registered email or phone
+          <input
+            ref={contactInput}
+            type={profile ? 'hidden' : 'text'}
+            name="memberContact"
+            autoCapitalize="none"
+            spellCheck={false}
+            maxLength={254}
+            placeholder="Email or phone used at registration"
+            value={contact}
+            readOnly={!!profile || looking || busy}
+            onChange={(e) => {
+              setContact(e.target.value)
+              setError('')
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                get()
+              }
+            }}
+          />
+        </label>
+      )}
       {error && (
         <p role="alert" className="problem">
           {error}
@@ -102,7 +143,9 @@ export function MemberLookup({ kind, profile, onLoad, busy, looking, setLooking 
         <p role="status">Details filled in. Clear to use a different contact.</p>
       ) : (
         <p>
-          Use GET to fill in your details, or leave this blank and enter them below.
+          {shortId
+            ? 'Enter your registered email or phone, then select GET.'
+            : 'Use a Member ID or full code to fill in your details, or leave this blank.'}
           {id && (
             <button type="button" disabled={busy || looking} className="clear-id" onClick={reset}>
               Clear ID

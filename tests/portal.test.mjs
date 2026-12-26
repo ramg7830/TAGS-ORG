@@ -265,7 +265,7 @@ test('registration requires a reference, accepts no address, and rolls back dupl
   assert.notEqual(other.memberId, result.memberId)
 })
 
-test('only a complete private ID fills the contact and an address is limited to membership', async () => {
+test('full codes work without contact confirmation and only membership lookup returns an address', async () => {
   const { call, login, db } = setup()
   const { memberId } = await call(
     'memberships',
@@ -300,6 +300,54 @@ test('only a complete private ID fills the contact and an address is limited to 
   assert.equal(replacement.memberId.split('.')[0], ref)
   await call('member-lookup', 'POST', { memberId }, 404)
   assert.deepEqual(await call('member-lookup', 'POST', replacement), profile)
+})
+
+test('short IDs require a matching email or phone on lookup and submission and never reveal addresses', async () => {
+  const { call, login, db } = setup()
+  await login()
+  await call('admin/events', 'POST', event, 201)
+  await call('admin/logout', 'POST', {})
+  const { memberId: full } = await call('memberships', 'POST', { ...registration, address }, 202)
+  const memberId = full.split('.')[0].toLowerCase()
+  const profile = { ...person, phone: '3145551212' }
+  for (const [kind, memberContact] of [
+    ['volunteers', ' ANU@EXAMPLE.ORG '],
+    ['rsvps', '+1 (314) 555-1212'],
+    ['pledges', '314-555-1212'],
+  ]) {
+    const body = {
+      kind,
+      memberId,
+      memberContact,
+      eventId: 1,
+      groupId: 1,
+      attendees: 2,
+      bringing: false,
+      amount: '5',
+      requestId: crypto.randomUUID(),
+    }
+    for (const wrong of [undefined, '', 'other@example.org', '314555121']) {
+      await call('member-lookup', 'POST', { ...body, memberContact: wrong }, 404)
+      await call(kind, 'POST', { ...body, memberContact: wrong }, 404)
+    }
+    assert.deepEqual(await call('member-lookup', 'POST', body), profile)
+    await call(kind, 'POST', { ...body, email: 'other@example.org' }, 202)
+  }
+  for (const table of ['event_rsvps', 'volunteers', 'contribution_pledges'])
+    assert.equal(db.prepare('SELECT user_id FROM ' + table).get().user_id, 2)
+  const short = { memberId, memberContact: person.email }
+  await call('member-lookup', 'POST', { ...short, kind: 'memberships' }, 404)
+  await call('memberships', 'POST', { ...registration, ...short }, 404)
+  await call(
+    'member-lookup',
+    'POST',
+    { ...short, kind: 'volunteers', memberId: memberId + '.' + '0'.repeat(32) },
+    404,
+  )
+  assert.deepEqual(await call('member-lookup', 'POST', { memberId: full, kind: 'volunteers' }), profile)
+  await login()
+  await call('admin/memberships/1', 'PATCH', { status: 'cancelled' })
+  await call('member-lookup', 'POST', { ...short, kind: 'volunteers' }, 404)
 })
 
 test('renewals and all three other forms reuse one verified user without granting account access', async () => {

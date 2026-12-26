@@ -96,7 +96,7 @@ export default function Registration({ kind, selected, events, onDismiss, email 
             </p>
           )}
           <p>{message}</p>
-          {done.memberId && <MemberReceipt memberId={done.memberId} />}
+          {done.memberId && <MemberReceipt memberId={done.memberId.split('.')[0]} />}
           <button ref={receipt} className="button button-green" onClick={onDismiss}>
             Done
           </button>

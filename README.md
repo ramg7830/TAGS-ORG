@@ -30,11 +30,11 @@ See the [database and API guide](database/README.md) for endpoint behavior, admi
 
 Choose **Family Annual** for up to four people including the applicant, or **Single Annual** for the applicant alone. The membership year follows the current calendar year in St. Louis. Enter age in whole years and choose a gender for everyone included. Use 0 for infants under one. Family details appear in admin review. The registration issues one Member ID to the primary contact.
 
-Send $50 for Family Annual or $25 for Single Annual via Zelle to `tags.stl@gmail.com`. Enter the Zelle transaction ID on the application. Open the optional address section to include a mailing address. The receipt shows a private Member ID once. Copy the entire value and keep it private. The ID supports autofill while the application is pending. Approval and payment verification are separate decisions.
+Send $50 for Family Annual or $25 for Single Annual via Zelle to `tags.stl@gmail.com`. Enter the Zelle transaction ID on the application. Open the optional address section to include a mailing address. The receipt shows the short Member ID. Copy it and keep it private. The ID supports autofill while the application is pending. Approval and payment verification are separate decisions.
 
-Enter contact details directly on the membership application. On RSVP, volunteer and contribution forms, use **GET** with a Member ID to fill the contact fields. **Clear** returns to manual entry. The transaction ID and event-specific answers must be entered for each new submission.
+Enter contact details directly on the membership application. On RSVP, volunteer and contribution forms, enter the short Member ID and the email or phone used at registration, then select **GET**. Existing full codes still work without the extra field. **Clear** returns to manual entry. The transaction ID and event-specific answers must be entered for each new submission.
 
-An administrator can replace a lost code from **Members → Approved → Replace autofill code** after verifying the person. Share the replacement privately. The previous code immediately stops working.
+An administrator can replace a lost code from **Members → Approved → Replace autofill code** after verifying the person. Share the replacement privately. The previous full code immediately stops working. The short ID stays the same.
 
 ## Before publication
 

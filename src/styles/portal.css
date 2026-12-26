@@ -515,3 +515,10 @@
   color: var(--forest);
   white-space: nowrap;
 }
+
+.id-panel .member-contact[hidden] {
+  display: none;
+}
+.id-panel .member-contact {
+  margin-block: 12px 8px;
+}

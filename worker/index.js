@@ -51,7 +51,7 @@ async function api(request, env, url) {
     const body = await readBody(request, url)
     if (signin) return login(request, db, body)
     if (path === '/api/member-lookup') {
-      const { contact } = await lookup(db, body.memberId, body.kind === 'memberships')
+      const { contact } = await lookup(db, body.memberId, body.kind, body.memberContact)
       return json(contact)
     }
     const publicForm = /^\/api\/(memberships|volunteers|rsvps|pledges)$/.exec(path)
