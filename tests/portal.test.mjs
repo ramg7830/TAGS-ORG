@@ -58,6 +58,7 @@ function setup() {
       VALUES(1,'anu@example.org',unixepoch(),'${hash}');
     INSERT INTO user_roles SELECT 1,id FROM roles WHERE name='Admin';`)
   let cookie = ''
+  let autofillCookie = ''
   async function call(path, method = 'GET', body, expected = 200, headers = {}) {
     const r = await worker.fetch(
       new Request(origin + '/api/' + path, {
@@ -75,6 +76,11 @@ function setup() {
     )
     const data = await r.json()
     assert.equal(r.status, expected, method + ' ' + path + ' ' + JSON.stringify(data))
+    const autofill = r.headers.get('Set-Cookie')
+    if (autofill?.startsWith('__Host-tags-autofill=')) {
+      assert.match(autofill, /Secure; HttpOnly; SameSite=Strict; Max-Age=(1800|0)$/)
+      autofillCookie = autofill.split(';')[0]
+    }
     if (r.headers.get('Set-Cookie') && path === 'login') {
       const token = r.headers.get('Set-Cookie')
       assert.match(token, /Secure; HttpOnly; SameSite=Strict/)
@@ -83,7 +89,7 @@ function setup() {
     return data
   }
   const login = (expected = 200) => call('login', 'POST', { email: person.email, key }, expected)
-  return { db, env, call, login }
+  return { db, env, call, login, browser: () => ({ Cookie: autofillCookie }) }
 }
 
 test('admin access requires a valid session and current role, and rejects cross-site writes', async () => {
@@ -348,6 +354,77 @@ test('short IDs require a matching email or phone on lookup and submission and n
   await login()
   await call('admin/memberships/1', 'PATCH', { status: 'cancelled' })
   await call('member-lookup', 'POST', { ...short, kind: 'volunteers' }, 404)
+})
+
+test('one detail matches the current browser only, expires, and grants no membership or admin rights', async () => {
+  const { db, call, browser } = setup()
+  const { memberId } = await call('memberships', 'POST', { ...registration, address }, 202)
+  const first = browser()
+  assert.match(first.Cookie, /^__Host-tags-autofill=[0-9a-f]{64}$/)
+  const ref = memberId.split('.')[0]
+  const profile = { ...person, phone: '3145551212' }
+  for (const value of [ref.toLowerCase(), ' ANU@EXAMPLE.ORG ', '+1 (314) 555-1212']) {
+    const body = { kind: 'volunteers', memberId: value }
+    await call('member-lookup', 'POST', body, 404)
+    assert.deepEqual(await call('member-lookup', 'POST', body, 200, first), profile)
+    await call('member-lookup', 'POST', { ...body, kind: 'memberships' }, 404, first)
+    await call('memberships', 'POST', { ...registration, memberId: value }, 404, first)
+  }
+  await call('admin/dashboard', 'GET', undefined, 401, first)
+  const details = { memberId: person.email, kind: 'pledges', amount: '4', requestId: crypto.randomUUID() }
+  await call('pledges', 'POST', details, 202, first)
+  assert.equal(db.prepare('SELECT user_id FROM contribution_pledges').get().user_id, 2)
+  await call(
+    'memberships',
+    'POST',
+    { ...registration, email: 'different@example.org', transactionId: 'other' },
+    202,
+  )
+  await call('member-lookup', 'POST', details, 404, browser())
+  await call('member-lookup', 'POST', { ...details, memberId: 'different@example.org' }, 404, first)
+  // The second membership shares the same phone as the first.
+  await call(
+    'pledges',
+    'POST',
+    { ...details, ...profile, memberId: profile.phone, requestId: crypto.randomUUID() },
+    404,
+    browser(),
+  )
+  assert.equal(db.prepare('SELECT count(*) n FROM contribution_pledges').get().n, 1)
+  db.exec('UPDATE member_autofill_sessions SET expires_at=unixepoch()-1')
+  await call('member-lookup', 'POST', details, 404, first)
+  await call('pledges', 'POST', details, 404, first)
+})
+
+test('email and phone work in either order, with no arbitrary choice on shared details', async () => {
+  const { db, call, browser, login } = setup()
+  const { memberId } = await call('memberships', 'POST', { ...registration, phone: '+1 314 555 1212' }, 202)
+  const ref = memberId.split('.')[0]
+  const body = { kind: 'rsvps', memberId: 'AnU@example.org', memberContact: person.phone }
+  for (const [a, b] of [
+    [person.phone, person.email],
+    [person.email, person.phone],
+    [person.phone, ref],
+    [person.email, ref],
+  ]) {
+    const profile = await call('member-lookup', 'POST', { ...body, memberId: a, memberContact: b })
+    assert.deepEqual(profile, { ...person, phone: '13145551212' })
+  }
+  const prior = browser()
+  await call('member-forget', 'POST', {}, 200, prior)
+  await call('member-lookup', 'POST', { kind: 'pledges', memberId: person.phone }, 404, prior)
+  for (const wrong of ['3145550000', person.email, ref + '.' + '0'.repeat(32)]) {
+    await call('member-lookup', 'POST', { ...body, memberContact: wrong }, 404)
+  }
+  await call('memberships', 'POST', { ...registration, firstName: 'Different', transactionId: 'second' }, 202)
+  await call('member-lookup', 'POST', body, 404)
+  await call('member-lookup', 'POST', { ...body, memberContact: ref })
+  const session = browser()
+  await login()
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  await call('admin/memberships/1/reissue', 'POST', {})
+  await call('member-lookup', 'POST', { kind: 'volunteers', memberId: ref }, 404, session)
+  assert.equal(db.prepare('SELECT count(*) n FROM member_autofill_sessions WHERE user_id=2').get().n, 0)
 })
 
 test('renewals and all three other forms reuse one verified user without granting account access', async () => {

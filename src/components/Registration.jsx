@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { ArrowRight, Check, CalendarDays } from 'lucide-react'
-import { Address, addressFields, MemberLookup, MemberReceipt } from './MemberId'
+import { Address, addressFields, ForgetAutofill, MemberLookup, MemberReceipt } from './MemberId'
 import { Dialog } from './Dialogs'
 import { api } from '../api'
 import { duesCents, formatDues, plans, zelleRecipient } from '../content/membership'
@@ -64,7 +64,7 @@ export default function Registration({ kind, selected, events, onDismiss, email 
     if (busy || looking) return
     const data = Object.fromEntries(new FormData(e.currentTarget))
     if (data.memberId?.trim() && !profile) {
-      setError('Use GET to load your Member ID, or clear the ID and fill in the form manually.')
+      setError('Select GET to fill in your details, or clear the lookup and enter them manually.')
       return
     }
     if (member) {
@@ -79,7 +79,10 @@ export default function Registration({ kind, selected, events, onDismiss, email 
       const receiptData = await api(kind, 'POST', { ...data, requestId, bringing: data.bringing === 'on' })
       setDone(receiptData)
     } catch (err) {
-      setError(err.message)
+      if (profile && err.status === 404) {
+        setProfile(null)
+        setError('Please select GET again to confirm your details before submitting.')
+      } else setError(err.message)
     } finally {
       setBusy(false)
     }
@@ -97,6 +100,7 @@ export default function Registration({ kind, selected, events, onDismiss, email 
           )}
           <p>{message}</p>
           {done.memberId && <MemberReceipt memberId={done.memberId.split('.')[0]} />}
+          {!member && profile && <ForgetAutofill />}
           <button ref={receipt} className="button button-green" onClick={onDismiss}>
             Done
           </button>

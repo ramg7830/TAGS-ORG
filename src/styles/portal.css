@@ -522,3 +522,8 @@
 .id-panel .member-contact {
   margin-block: 12px 8px;
 }
+
+.id-panel .contact-help,
+.id-receipt .contact-help {
+  margin-top: 6px;
+}

@@ -1,6 +1,6 @@
 # TAGS database design
 
-[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Annual memberships](migrations/0004_annual_memberships.sql) · [Example records and reports](example.sql)
+[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Annual memberships](migrations/0004_annual_memberships.sql) · [Autofill sessions](migrations/0005_member_autofill_sessions.sql) · [Example records and reports](example.sql)
 
 Use one profile per person and one event per dated celebration. For example, a person can volunteer for two Bathukamma groups, give twice, and RSVP for four people. That adds **one volunteer, four attendees, and the sum of both gifts** to the event report.
 
@@ -23,6 +23,7 @@ erDiagram
     roles ||--o{ user_roles : defines
     users ||--o{ memberships : holds
     users ||--o| member_cards : identifies
+    member_cards ||--o{ member_autofill_sessions : authorizes
     addresses |o--o{ memberships : records
     memberships ||--o{ membership_family_members : covers
     memberships ||--o{ membership_payments : receives
@@ -81,7 +82,8 @@ Use the [Worker entry point](../worker/index.js) for route definitions. Only the
 | --- | --- |
 | GET /api/community | Published events from today onward, open groups and current public offices |
 | POST /api/memberships | Supply plan (`family_annual` or `single_annual`), age, gender and transactionId with the primary contact. The API sets the St. Louis year and rejects a stale year. Family Annual accepts up to three additional `familyMembers` with firstName, lastName, age and gender. An optional address object holds street1, street2, city, county, state, zip and country. The Worker records 5,000 cents for Family Annual or 2,500 cents for Single Annual. The Zelle reference and approval do not mark the fee paid. |
-| POST /api/member-lookup | Send `memberId` and `kind`. A short ID requires `memberContact` (registered email or phone) on lookup and submission for `volunteers`, `rsvps` and `pledges`. A full code still works by itself. The API supports address lookup for kind=memberships. The registration screen uses manual entry and does not call this endpoint. |
+| POST /api/member-lookup | For `volunteers`, `rsvps` and `pledges` send `kind` and one ID, email or phone in `memberId`. Outside a matching session, send a second distinct detail in `memberContact`. Repeat the same fields on submission. A full code still works by itself. The API supports address lookup for kind=memberships. The registration screen uses manual entry and does not call this endpoint. |
+| POST /api/member-forget | Expire the autofill cookie and revoke its session. |
 | POST /api/admin/memberships/:id/reissue | Replace the private autofill code for a verified applicant after approval. The admin receives the new full value once. |
 | POST /api/rsvps | First RSVP per matching contact and open event, including 1–100 guests and an optional Bathukamma answer |
 | POST /api/volunteers | One signup per matching contact and open group |
@@ -96,7 +98,9 @@ Use the [Worker entry point](../worker/index.js) for route definitions. Only the
 
 ### Member autofill and payment references
 
-The registration API returns a full private code on the first successful application for compatibility. The receipt and admin review show the short TAGS reference before the dot. A short reference with a matching email or phone allows contact autofill and submission on the three participation forms. Anyone who knows both values can retrieve the name, email and phone. This check does not prove ownership of the phone or mailbox. Short IDs never authorize address lookup or membership renewal. The API verifies the digest of the private portion at both lookup and submission. Anyone with the full value can retrieve personal information. Keep it out of logs, URLs and analytics. The **GET** button uses a same-origin JSON POST and no-store responses. Lookups have a separate limit of 30 per minute per IP per Cloudflare location. Public forms do not require an account. The code grants no admin access.
+The registration API returns a full private code on the first successful application for compatibility. The receipt and admin review show the short TAGS reference before the dot. For 30 minutes after registration or successful confirmation the browser can retrieve that one contact using any one matching detail. The server hashes a random token from a Secure, HttpOnly, SameSite=Strict cookie and checks its expiry at lookup and submission. Autofill sessions are separate from admin sessions. Forgetting the browser, replacing the code or disabling the card revokes access. Expired rows are pruned on session creation.
+
+Outside a matching session, the API requires two distinct details from the short ID, phone and email. The pair must identify exactly one eligible contact. Anyone who knows a matching pair can retrieve the name, email and phone. This contact match does not prove mailbox or phone ownership. These lookups cannot retrieve an address, authorize renewal or grant account access. The API verifies the digest of the private portion at both lookup and submission. Anyone with the full value can retrieve personal information. Keep it out of logs, URLs and analytics. The **GET** button uses a same-origin JSON POST and no-store responses. Lookups have a separate limit of 30 per minute per IP per Cloudflare location. Public forms do not require an account. The code grants no admin access.
 
 Migration 0003 assigns references to existing applicants and members. After confirming ownership, an admin can issue a private code on an approved application. Replacing a code preserves the reference. Declining the only remaining application disables that code. A repeat application with matching guest details never discloses an existing code. Address changes reach the profile when an admin approves the application. A renewal must use the full ID to replace the saved autofill address.
 

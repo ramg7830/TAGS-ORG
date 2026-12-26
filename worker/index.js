@@ -1,7 +1,8 @@
+import { forget, remember, sessionHash } from './autofill.js'
 import { lookup, reissue } from './members.js'
 import { login, authorize } from './auth.js'
 import { catalog, membershipList, review, roster, saveEvent, saveOffices, submit } from './community.js'
-import { Problem, json, numberOf, requireThat } from './common.js'
+import { digest, Problem, json, numberOf, requireThat } from './common.js'
 
 async function readBody(request, url) {
   requireThat(
@@ -50,14 +51,31 @@ async function api(request, env, url) {
     requireThat(success, 'Too many attempts. Please wait a minute and try again.', 429)
     const body = await readBody(request, url)
     if (signin) return login(request, db, body)
+    const session = await sessionHash(request)
+    if (path === '/api/member-forget') return json({ ok: true }, 200, await forget(db, session))
     if (path === '/api/member-lookup') {
-      const { contact } = await lookup(db, body.memberId, body.kind, body.memberContact)
-      return json(contact)
+      const { contact, cardHash, usedSession } = await lookup(
+        db,
+        body.memberId,
+        body.kind,
+        body.memberContact,
+        session,
+      )
+      return json(contact, 200, usedSession ? undefined : await remember(db, session, cardHash))
     }
     const publicForm = /^\/api\/(memberships|volunteers|rsvps|pledges)$/.exec(path)
     if (publicForm) {
-      const result = await submit(db, publicForm[1], body)
-      return json({ ok: true, ...result }, 202)
+      const result = await submit(db, publicForm[1], body, session)
+      let autofillCookie
+      if (result?.memberId) {
+        // An optional convenience must never turn a committed registration into a failure.
+        try {
+          autofillCookie = await remember(db, session, await digest(result.memberId.split('.')[1]))
+        } catch {
+          console.warn('Could not start the registration autofill session')
+        }
+      }
+      return json({ ok: true, ...result }, 202, autofillCookie)
     }
   }
   if (path.startsWith('/api/admin/')) {

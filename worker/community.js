@@ -193,13 +193,24 @@ export async function roster(db, id) {
 }
 
 // A private ID resolves to its existing user. Manual entry never updates the stored contact.
-export async function submit(db, kind, body) {
+export async function submit(db, kind, body, session) {
   const comments = field(body.comments, 'comments', 600, false)
-  const memberId = field(body.memberId, 'Member ID', 80, false)
+  const memberId = field(body.memberId, 'member details', 254, false)
   const contactQueries = []
   let key, person
   if (memberId) {
-    const verified = await lookup(db, memberId, kind, body.memberContact)
+    const verified = await lookup(db, memberId, kind, body.memberContact, session)
+    // Another tab may have switched the browser to a different family member
+    // with the same phone or email since this form was filled.
+    if (verified.usedSession) {
+      requireThat(
+        Object.entries(verified.contact).every(
+          ([name, value]) => body[name] === undefined || body[name] === value,
+        ),
+        'The saved contact has changed. Please look up your details again.',
+        404,
+      )
+    }
     key = verified.userId
     person = '?'
   } else {

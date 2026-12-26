@@ -1,3 +1,4 @@
+import { lookupDetail } from '../src/content/memberLookup.js'
 import { duesCents, genders, householdLimit, maxAge, plans } from '../src/content/membership.js'
 import { digest, field, hex, query, requireThat } from './common.js'
 
@@ -5,41 +6,64 @@ import { digest, field, hex, query, requireThat } from './common.js'
 // Use a random verifier independent of the printable membership reference.
 const newCode = () => hex(crypto.getRandomValues(new Uint8Array(16)))
 const invalid =
-  'Check your Member ID and registered email or phone, or clear the ID to enter details manually.'
+  'We couldn’t match those details to one member. Try your Member ID or enter the form manually.'
 
-function matchesContact(value, person) {
-  const contact = field(value, 'registered email or phone', 254, false)
-  if (contact.includes('@')) return contact.toLowerCase() === person.email?.trim().toLowerCase()
-  if (!/^[\d\s()+.-]+$/.test(contact)) return false
-  const phone = (number) => (number || '').replace(/[\s()+.-]/g, '').replace(/^1(?=\d{10}$)/, '')
-  const digits = phone(contact)
-  return /^\d{7,15}$/.test(digits) && digits === phone(person.phone)
-}
+// A single detail only searches the member bound to this browser session.
+// On a new browser require two different matching details or the full private code.
+export async function lookup(db, memberId, kind, memberContact, session) {
+  const first = lookupDetail(field(memberId, 'member details', 254))
+  requireThat(first, invalid, 404)
+  const filters = ['c.lookup_hash IS NOT NULL']
+  const args = []
+  let usedSession = false
+  if (first.type === 'code') {
+    const [ref, secret] = first.value.split('.')
+    filters.push('c.member_ref=? AND c.lookup_hash=?')
+    args.push(ref.toUpperCase(), await digest(secret.toLowerCase()))
+  } else {
+    requireThat(['volunteers', 'rsvps', 'pledges'].includes(kind), invalid, 404)
+    const details = [first]
+    if (memberContact) {
+      const second = lookupDetail(field(memberContact, 'second detail', 254))
+      requireThat(second && second.type !== 'code' && second.type !== first.type, invalid, 404)
+      details.push(second)
+    } else {
+      requireThat(session, invalid, 404)
+      filters.push(`c.user_id=(SELECT user_id FROM member_autofill_sessions
+        WHERE token_hash=? AND expires_at>unixepoch())`)
+      args.push(session)
+      usedSession = true
+    }
+    for (const { type, value } of details) {
+      if (type === 'phone' && value.length === 10) {
+        filters.push('u.phone IN (?,?)')
+        args.push(value, '1' + value)
+      } else {
+        filters.push({ id: 'c.member_ref=?', email: 'u.email=?', phone: 'u.phone=?' }[type])
+        args.push(value)
+      }
+    }
+  }
 
-export async function lookup(db, memberId, kind, memberContact) {
-  const match = /^(TAGS-[a-f0-9]{10})(?:\.([a-f0-9]{32}))?$/i.exec(field(memberId, 'Member ID', 80))
-  requireThat(match, invalid, 404)
-  const code = match[2]
-  // Short IDs can link public event and pledge forms only. They never authorize
-  // a membership renewal, address lookup, or a fallback for an invalid long code.
-  if (!code) requireThat(['volunteers', 'rsvps', 'pledges'].includes(kind) && memberContact, invalid, 404)
-  const person = await query(
+  const { results } = await query(
     db,
-    `SELECT u.id AS userId,u.first_name AS firstName,u.last_name AS lastName,
+    `SELECT u.id AS userId,c.lookup_hash AS cardHash,u.first_name AS firstName,u.last_name AS lastName,
     u.email,u.phone,a.street1,a.street2,a.city,a.county,a.state,a.zip,a.country
     FROM member_cards c JOIN users u ON c.user_id=u.id
     LEFT JOIN addresses a ON a.id=c.autofill_address_id
-    WHERE c.member_ref=? AND ${code ? 'c.lookup_hash=?' : 'c.lookup_hash IS NOT NULL'} AND (
+    WHERE ${filters.join(' AND ')} AND (
       EXISTS(SELECT 1 FROM memberships WHERE user_id=u.id AND status IN ('pending','approved'))
       OR EXISTS(SELECT 1 FROM user_roles r JOIN roles ON roles.id=r.role_id WHERE r.user_id=u.id AND roles.name='Member')
-    )`,
-    match[1].toUpperCase(),
-    ...(code ? [await digest(code.toLowerCase())] : []),
-  ).first()
-  requireThat(person && (code || matchesContact(memberContact, person)), invalid, 404)
-  const { userId, firstName, lastName, email, phone, ...address } = person
+    ) LIMIT 2`,
+    ...args,
+  ).all()
+  // Shared family details must never select an arbitrary member.
+  requireThat(results.length === 1, invalid, 404)
+  const { userId, cardHash, firstName, lastName, email, phone, ...address } = results[0]
   return {
     userId,
+    cardHash,
+    usedSession,
     contact: {
       firstName,
       lastName,

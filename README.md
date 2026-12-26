@@ -32,7 +32,7 @@ Choose **Family Annual** for up to four people including the applicant, or **Sin
 
 Send $50 for Family Annual or $25 for Single Annual via Zelle to `tags.stl@gmail.com`. Enter the Zelle transaction ID on the application. Open the optional address section to include a mailing address. The receipt shows the short Member ID. Copy it and keep it private. The ID supports autofill while the application is pending. Approval and payment verification are separate decisions.
 
-Enter contact details directly on the membership application. On RSVP, volunteer and contribution forms, enter the short Member ID and the email or phone used at registration, then select **GET**. Existing full codes still work without the extra field. **Clear** returns to manual entry. The transaction ID and event-specific answers must be entered for each new submission.
+Enter contact details directly on the membership application. On RSVP, volunteer and contribution forms, enter your Member ID, registered phone or email, then select **GET**. After registration or confirmation, one detail works for 30 minutes in the same browser. Otherwise, confirm one other detail. For shared email and phone combinations, use your Member ID with either contact detail. Existing full codes still work. **Clear** resets the form. **Forget this browser** ends autofill on shared devices. The transaction ID and event-specific answers must be entered for each new submission.
 
 An administrator can replace a lost code from **Members → Approved → Replace autofill code** after verifying the person. Share the replacement privately. The previous full code immediately stops working. The short ID stays the same.
 

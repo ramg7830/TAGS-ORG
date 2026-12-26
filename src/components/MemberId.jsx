@@ -1,6 +1,30 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { Copy, Check, ChevronDown } from 'lucide-react'
 import { api } from '../api'
+import { lookupDetail } from '../content/memberLookup'
+
+export function ForgetAutofill({ onForget, disabled }) {
+  const [state, setState] = useState('')
+  async function forget() {
+    setState('busy')
+    try {
+      await api('member-forget', 'POST', {})
+      setState('done')
+      onForget?.()
+    } catch {
+      setState('error')
+    }
+  }
+  if (state === 'done') return <p role="status">Autofill cleared on this browser.</p>
+  return (
+    <p>
+      <button type="button" className="contact-help" disabled={disabled || state === 'busy'} onClick={forget}>
+        Forget this browser
+      </button>
+      {state === 'error' && <span role="alert"> Couldn’t clear autofill. Try again.</span>}
+    </p>
+  )
+}
 
 export function MemberReceipt({ memberId }) {
   const fullCode = memberId.includes('.')
@@ -28,8 +52,9 @@ export function MemberReceipt({ memberId }) {
       <p>
         {fullCode
           ? 'Keep the full code private. Anyone with it can retrieve your contact details and address.'
-          : 'Keep your ID private. Use it with your registered email or phone to fill in RSVP, volunteer and contribution forms.'}
+          : 'Keep your ID private. For 30 minutes on this browser, use your Member ID, phone or email to fill in RSVP, volunteer and contribution forms.'}
       </p>
+      {!fullCode && <ForgetAutofill />}
     </div>
   )
 }
@@ -38,11 +63,26 @@ export function MemberLookup({ kind, profile, onLoad, busy, looking, setLooking 
   const [id, setId] = useState('')
   const [contact, setContact] = useState('')
   const contactInput = useRef(null)
-  const shortId = /^TAGS-[a-f0-9]{10}$/i.test(id.trim())
+  const [confirm, setConfirm] = useState(false)
   const [error, setError] = useState('')
+  const type = lookupDetail(id)?.type
+  const secondLabel = {
+    id: 'Registered email or phone',
+    email: 'Registered phone or Member ID',
+    phone: 'Registered email or Member ID',
+  }[type]
+
+  useEffect(() => {
+    if (confirm) contactInput.current?.focus()
+  }, [confirm])
+
   async function get() {
-    if (looking || busy || !id.trim()) return
-    if (shortId && !contact.trim()) {
+    if (looking || busy || profile || !id.trim()) return
+    if (!type) {
+      setError('Enter a Member ID, phone number or email address.')
+      return
+    }
+    if (confirm && !contact.trim()) {
       contactInput.current?.focus()
       return
     }
@@ -52,24 +92,36 @@ export function MemberLookup({ kind, profile, onLoad, busy, looking, setLooking 
       const details = await api('member-lookup', 'POST', {
         memberId: id.trim(),
         kind,
-        memberContact: shortId ? contact.trim() : undefined,
+        memberContact: confirm ? contact.trim() : undefined,
       })
       onLoad(details)
     } catch (e) {
-      setError(e.message)
+      if (e.status === 404 && !confirm && secondLabel) {
+        setConfirm(true)
+      } else {
+        setError(e.message)
+      }
     } finally {
       setLooking(false)
     }
   }
-  function reset() {
-    setId('')
+
+  function change(value) {
+    setId(value)
     setContact('')
     setError('')
+    setConfirm(false)
     if (profile) onLoad(null)
+  }
+  function enter(e) {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      get()
+    }
   }
   return (
     <div className="wide id-panel">
-      <label htmlFor="member-id">Member ID (optional)</label>
+      <label htmlFor="member-id">Member ID, phone or email (optional)</label>
       <div className="id-row">
         <input
           id="member-id"
@@ -77,24 +129,15 @@ export function MemberLookup({ kind, profile, onLoad, busy, looking, setLooking 
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}
-          placeholder="TAGS-XXXXXXXXXX"
-          maxLength={80}
+          placeholder="ID, phone or email"
+          maxLength={254}
           value={id}
           readOnly={!!profile || looking || busy}
-          onChange={(e) => {
-            setId(e.target.value)
-            setContact('')
-            setError('')
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault()
-              if (!profile) get()
-            }
-          }}
+          onChange={(e) => change(e.target.value)}
+          onKeyDown={enter}
         />
         {profile ? (
-          <button className="button secondary" type="button" disabled={busy} onClick={reset}>
+          <button className="button secondary" type="button" disabled={busy} onClick={() => change('')}>
             Clear
           </button>
         ) : (
@@ -108,29 +151,24 @@ export function MemberLookup({ kind, profile, onLoad, busy, looking, setLooking 
           </button>
         )}
       </div>
-      {shortId && (
+      {confirm && (
         <label className="member-contact" hidden={!!profile}>
-          Registered email or phone
+          {secondLabel}
           <input
             ref={contactInput}
             type={profile ? 'hidden' : 'text'}
             name="memberContact"
+            autoComplete="off"
             autoCapitalize="none"
             spellCheck={false}
             maxLength={254}
-            placeholder="Email or phone used at registration"
             value={contact}
             readOnly={!!profile || looking || busy}
             onChange={(e) => {
               setContact(e.target.value)
               setError('')
             }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                get()
-              }
-            }}
+            onKeyDown={enter}
           />
         </label>
       )}
@@ -140,15 +178,18 @@ export function MemberLookup({ kind, profile, onLoad, busy, looking, setLooking 
         </p>
       )}
       {profile ? (
-        <p role="status">Details filled in. Clear to use a different contact.</p>
+        <>
+          <p role="status">Details filled in. Clear to enter a different contact.</p>
+          <ForgetAutofill disabled={busy} onForget={() => change('')} />
+        </>
       ) : (
-        <p>
-          {shortId
-            ? 'Enter your registered email or phone, then select GET.'
-            : 'Use a Member ID or full code to fill in your details, or leave this blank.'}
+        <p aria-live="polite">
+          {confirm
+            ? 'Confirm one more detail, then select GET. This browser will remember you for 30 minutes.'
+            : 'Select GET to fill in your details, or leave this blank and enter them below.'}
           {id && (
-            <button type="button" disabled={busy || looking} className="clear-id" onClick={reset}>
-              Clear ID
+            <button type="button" disabled={busy || looking} className="clear-id" onClick={() => change('')}>
+              Clear
             </button>
           )}
         </p>
