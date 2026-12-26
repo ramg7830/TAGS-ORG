@@ -60,7 +60,7 @@ export default function Registration({ kind, selected, events, onDismiss, email 
     e.preventDefault()
     if (busy || looking) return
     const data = Object.fromEntries(new FormData(e.currentTarget))
-    if (data.memberId.trim() && !profile) {
+    if (data.memberId?.trim() && !profile) {
       setError('Use GET to load your Member ID, or clear the ID and fill in the form manually.')
       return
     }
@@ -111,14 +111,16 @@ export default function Registration({ kind, selected, events, onDismiss, email 
             </div>
           ) : (
             <form className="tags-form" onSubmit={submit}>
-              <MemberLookup
-                kind={kind}
-                profile={profile}
-                onLoad={loadProfile}
-                busy={busy}
-                looking={looking}
-                setLooking={setLooking}
-              />
+              {!member && (
+                <MemberLookup
+                  kind={kind}
+                  profile={profile}
+                  onLoad={loadProfile}
+                  busy={busy}
+                  looking={looking}
+                  setLooking={setLooking}
+                />
+              )}
               {member && (
                 <>
                   <p className="wide">
@@ -255,7 +257,7 @@ export default function Registration({ kind, selected, events, onDismiss, email 
                     maxLength={25}
                   />
                 </label>
-                {member && <Address address={profile?.address} />}
+                {member && <Address />}
               </div>
               {member && (
                 <>

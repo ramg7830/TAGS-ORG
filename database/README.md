@@ -80,7 +80,7 @@ Use the [Worker entry point](../worker/index.js) for route definitions. Only the
 | --- | --- |
 | GET /api/community | Published events from today onward, open groups and current public offices |
 | POST /api/memberships | A pending application needs a transactionId. An optional address object holds street1, street2, city, county, state, zip and country. Approval assigns Member. Unset dues remain unpaid. |
-| POST /api/member-lookup | Supply memberId and kind. Returns the contact for a verified full code. Only the memberships form retrieves an address. |
+| POST /api/member-lookup | Supply memberId and kind. Returns the contact for a verified full code. The API supports address lookup for kind=memberships. The registration screen uses manual entry and does not call this endpoint. |
 | POST /api/admin/memberships/:id/reissue | Replace the private autofill code for a verified applicant after approval. The admin receives the new full value once. |
 | POST /api/rsvps | First RSVP per matching contact and open event, including 1–100 guests and an optional Bathukamma answer |
 | POST /api/volunteers | One signup per matching contact and open group |

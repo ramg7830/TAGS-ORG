@@ -124,8 +124,8 @@ export const addressFields = [
   ['country', 'Country', 'country-name', 80],
 ]
 
-export function Address({ address }) {
-  const [open, setOpen] = useState(!!address)
+export function Address() {
+  const [open, setOpen] = useState(false)
   return (
     <div className="wide mailing-address">
       <button
@@ -147,7 +147,7 @@ export function Address({ address }) {
                 name={name}
                 autoComplete={complete}
                 maxLength={max}
-                defaultValue={address?.[name] || (name === 'country' ? 'US' : '')}
+                defaultValue={name === 'country' ? 'US' : ''}
               />
             </label>
           ))}

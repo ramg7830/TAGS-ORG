@@ -30,7 +30,7 @@ See the [database and API guide](database/README.md) for endpoint behavior, admi
 
 Enter a payment transaction ID to apply for membership. Open the optional address section to include a mailing address. The receipt shows a private Member ID once. Copy the entire value and keep it private. The ID supports autofill while the application is pending. Approval and payment verification are separate decisions.
 
-Use **GET** on membership, RSVP, volunteer and contribution forms to fill the contact fields. On the membership form this also retrieves a saved address. **Clear** returns to manual entry. The transaction ID and event-specific answers must be entered for each new submission.
+Enter contact details directly on the membership application. On RSVP, volunteer and contribution forms, use **GET** with a Member ID to fill the contact fields. **Clear** returns to manual entry. The transaction ID and event-specific answers must be entered for each new submission.
 
 An administrator can replace a lost code from **Members → Approved → Replace autofill code** after verifying the person. Share the replacement privately. The previous code immediately stops working.
 
