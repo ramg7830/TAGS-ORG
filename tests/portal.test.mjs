@@ -407,6 +407,38 @@ const relatives = [
   { firstName: 'Baby', lastName: 'Rao', age: 0, gender: 'Prefer not to say' },
 ]
 
+test('dues come from the selected plan and a Zelle reference does not settle payment', async () => {
+  const { call, db, login } = setup()
+  for (const plan of ['family_annual', 'single_annual']) {
+    await call(
+      'memberships',
+      'POST',
+      {
+        ...registration,
+        plan,
+        email: plan + '@example.org',
+        transactionId: 'zelle-' + plan,
+        amountDueCents: 0,
+        paid: true,
+      },
+      202,
+    )
+  }
+  await login()
+  const { memberships } = await call('admin/dashboard')
+  assert.deepEqual(Object.fromEntries(memberships.map((m) => [m.plan, m.amountDueCents])), {
+    family_annual: 5000,
+    single_annual: 2500,
+  })
+  for (const m of memberships) {
+    await call('admin/memberships/' + m.id, 'PATCH', { status: 'approved' })
+    const row = db.prepare('SELECT * FROM membership_summary WHERE id=?').get(m.id)
+    assert.equal(row.amount_due_cents, m.amountDueCents)
+    assert.equal(row.paid, 0)
+    assert.equal(row.paid_cents, 0)
+  }
+})
+
 test('Family Annual covers four including the applicant and keeps household details admin-only', async () => {
   const { call, db, login } = setup()
   const result = await call(

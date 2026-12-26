@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { Brand } from './Header'
 import { api, clockTime } from '../api'
-import { plans } from '../content/membership'
+import { formatDues, plans } from '../content/membership'
 import { eventDateLabel, stLouisDate } from '../content/events'
 import { trustees } from '../content/organization'
 
@@ -108,6 +108,7 @@ function Applications({ items, save, busy }) {
             )}
             <a href={'mailto:' + m.email}>{m.email}</a> · {m.phone}
             <p>Member ID · {m.memberRef}</p>
+            {m.amountDueCents != null && <p>Membership fee · {formatDues(m.amountDueCents)}</p>}
             <p>Payment transaction ID · {m.transactionId || 'Not provided on original application'}</p>
             {m.street1 && (
               <p>

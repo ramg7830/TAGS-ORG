@@ -1,3 +1,5 @@
+import { duesCents, formatDues, plans } from './membership.js'
+
 export const organization = {
   name: 'Telangana Association of Greater St. Louis',
   shortName: 'TAGS',
@@ -41,8 +43,8 @@ export function initials(name) {
 // Only approved rates and benefits belong in these fields.
 export const membership = {
   title: 'Membership',
-  description: 'Choose Single Annual for yourself or Family Annual for up to four people, including you. Contact us for dues and payment instructions, then register with your payment transaction ID.',
-  rate: null,
+  description: 'Choose Single Annual for yourself or Family Annual for up to four people, including you. Pay by Zelle and enter your transaction ID when you register.',
+  rate: Object.entries(plans).map(([key, name]) => `${name} · ${formatDues(duesCents[key])}`).join('   /   '),
   benefits: [],
   subject: 'TAGS membership inquiry',
 }

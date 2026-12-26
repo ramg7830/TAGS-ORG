@@ -138,7 +138,7 @@ export async function membershipList(db) {
     await query(
       db,
       `SELECT m.id, m.membership_type AS plan, m.membership_year AS year,
-      m.applicant_age AS age, m.applicant_gender AS gender,
+      m.amount_due_cents AS amountDueCents, m.applicant_age AS age, m.applicant_gender AS gender,
       (SELECT json_group_array(json_object('firstName',f.first_name,'lastName',f.last_name,
         'age',f.age,'gender',f.gender) ORDER BY f.position)
         FROM membership_family_members f WHERE f.membership_id=m.id) AS familyMembers,

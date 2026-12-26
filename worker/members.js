@@ -1,4 +1,4 @@
-import { genders, householdLimit, maxAge, plans } from '../src/content/membership.js'
+import { duesCents, genders, householdLimit, maxAge, plans } from '../src/content/membership.js'
 import { digest, field, hex, query, requireThat } from './common.js'
 
 // The GET button sends the private ID in a POST body, never in a URL.
@@ -128,8 +128,8 @@ export async function apply(db, body, person, key, contactQueries, today, commen
       query(
         db,
         `INSERT INTO memberships(user_id,membership_type,membership_year,comments,submitted_at,
-          payment_transaction_id,address_id,linked_member,applicant_age,applicant_gender)
-          VALUES (${person},?,?,?,unixepoch(),?,${addressId},?,?,?)`,
+          payment_transaction_id,address_id,linked_member,applicant_age,applicant_gender,amount_due_cents)
+          VALUES (${person},?,?,?,unixepoch(),?,${addressId},?,?,?,?)`,
         key,
         body.plan,
         year,
@@ -139,6 +139,7 @@ export async function apply(db, body, person, key, contactQueries, today, commen
         Number(!!body.memberId?.trim()),
         age,
         gender,
+        duesCents[body.plan],
       ),
       ...family.map((relative, i) =>
         query(

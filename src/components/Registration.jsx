@@ -3,6 +3,7 @@ import { ArrowRight, Check, CalendarDays } from 'lucide-react'
 import { Address, addressFields, MemberLookup, MemberReceipt } from './MemberId'
 import { Dialog } from './Dialogs'
 import { api } from '../api'
+import { duesCents, formatDues, plans, zelleRecipient } from '../content/membership'
 import { AgeGender, collectFamily, FamilyMembers, MembershipPlan } from './Membership'
 import { eventDateLabel, upcomingEvents } from '../content/events'
 
@@ -254,10 +255,20 @@ export default function Registration({ kind, selected, events, onDismiss, email 
               {member && (
                 <>
                   <FamilyMembers enabled={plan === 'family_annual'} />
+                  <p
+                    className="wide zelle-instructions"
+                    id="zelle-instructions"
+                    role="status"
+                    aria-atomic="true"
+                  >
+                    For {plans[plan]}, send <strong>{formatDues(duesCents[plan])}</strong> via Zelle to{' '}
+                    <strong>{zelleRecipient}</strong>. Enter your Zelle transaction ID below.
+                  </p>
                   <label className="wide">
                     Payment transaction ID (required)
                     <input
                       name="transactionId"
+                      aria-describedby="zelle-instructions"
                       autoComplete="off"
                       maxLength={128}
                       required

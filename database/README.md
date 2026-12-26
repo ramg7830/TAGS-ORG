@@ -80,7 +80,7 @@ Use the [Worker entry point](../worker/index.js) for route definitions. Only the
 | Route | Purpose |
 | --- | --- |
 | GET /api/community | Published events from today onward, open groups and current public offices |
-| POST /api/memberships | Supply plan (`family_annual` or `single_annual`), age, gender and transactionId with the primary contact. The API sets the St. Louis year and rejects a stale year. Family Annual accepts up to three additional `familyMembers` with firstName, lastName, age and gender. An optional address object holds street1, street2, city, county, state, zip and country. Approval assigns Member. Unset dues remain unpaid. |
+| POST /api/memberships | Supply plan (`family_annual` or `single_annual`), age, gender and transactionId with the primary contact. The API sets the St. Louis year and rejects a stale year. Family Annual accepts up to three additional `familyMembers` with firstName, lastName, age and gender. An optional address object holds street1, street2, city, county, state, zip and country. The Worker records 5,000 cents for Family Annual or 2,500 cents for Single Annual. The Zelle reference and approval do not mark the fee paid. |
 | POST /api/member-lookup | Supply memberId and kind. Returns the contact for a verified full code. The API supports address lookup for kind=memberships. The registration screen uses manual entry and does not call this endpoint. |
 | POST /api/admin/memberships/:id/reissue | Replace the private autofill code for a verified applicant after approval. The admin receives the new full value once. |
 | POST /api/rsvps | First RSVP per matching contact and open event, including 1–100 guests and an optional Bathukamma answer |

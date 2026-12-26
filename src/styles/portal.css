@@ -503,3 +503,15 @@
     grid-template-columns: 1fr;
   }
 }
+
+.zelle-instructions {
+  padding: 14px 16px;
+  border-left: 4px solid var(--gold);
+  border-radius: 6px;
+  background: #f4f7ef;
+  color: var(--ink);
+}
+.zelle-instructions strong {
+  color: var(--forest);
+  white-space: nowrap;
+}
