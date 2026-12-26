@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="160" viewBox="0 0 128 160" fill="none" stroke="#efb449" stroke-width=".85">
+  <defs>
+    <g id="petal">
+      <path d="M0-5Q-7-14 0-21Q7-14 0-5ZM0-7V-16"/>
+      <path d="M-3-24Q0-30 3-24L0-22Z" fill="#efb449" stroke="none"/>
+      <circle cy="-31" r="1.2" fill="#efb449" stroke="none"/>
+    </g>
+    <g id="bloom">
+      <circle r="3"/><circle r="1" fill="#efb449"/>
+      <use href="#petal"/><use href="#petal" transform="rotate(45)"/>
+      <use href="#petal" transform="rotate(90)"/><use href="#petal" transform="rotate(135)"/>
+      <use href="#petal" transform="rotate(180)"/><use href="#petal" transform="rotate(225)"/>
+      <use href="#petal" transform="rotate(270)"/><use href="#petal" transform="rotate(315)"/>
+    </g>
+    <g id="leaf">
+      <path d="M0-80C1-62 16-54 36-42S62-14 64 0M0-72C2-57 15-49 32-39S59-16 59 0M35-36C52-14 24 1 26-20C27-29 38-26 35-19Q31-15 30-20"/>
+      <path d="M3-57Q7-40 23-36C19-29 10-40 3-57ZM15-32Q10-39 6-38C8-30 12-27 15-32ZM39-16Q39-4 53-4C52-8 45-13 39-16Z" fill="#efb449"/>
+      <path d="M0-53Q-9-45 0-38Q9-45 0-53Z"/>
+    </g>
+    <g id="diamond">
+      <use href="#leaf"/><use href="#leaf" transform="scale(-1 1)"/>
+      <use href="#leaf" transform="scale(1 -1)"/><use href="#leaf" transform="scale(-1)"/>
+      <use href="#bloom"/>
+    </g>
+  </defs>
+  <use href="#diamond" x="64" y="80"/>
+  <use href="#diamond"/><use href="#diamond" x="128"/><use href="#diamond" x="128" y="160"/><use href="#diamond" y="160"/>
+</svg>

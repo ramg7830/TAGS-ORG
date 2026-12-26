@@ -1,0 +1,251 @@
+{
+  "tags-bathukamma": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1200
+    ],
+    "height": 1600
+  },
+  "bathukamma-festival": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      1600
+    ],
+    "height": 1200
+  },
+  "bathukamma": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      2048
+    ],
+    "height": 1365
+  },
+  "perini": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      2048
+    ],
+    "height": 1021
+  },
+  "general-body-meeting": {
+    "widths": [
+      440,
+      768,
+      1024
+    ],
+    "height": 768
+  },
+  "community-meeting": {
+    "widths": [
+      440,
+      768,
+      1024
+    ],
+    "height": 768
+  },
+  "picnic": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1200
+    ],
+    "height": 900
+  },
+  "tags-bonalu": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      2048
+    ],
+    "height": 1362
+  },
+  "bonalu-festival": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      2048
+    ],
+    "height": 1844
+  },
+  "bonalu": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      2048
+    ],
+    "height": 1362
+  },
+  "flowers": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      2048
+    ],
+    "height": 1365
+  },
+  "formation": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      2048
+    ],
+    "height": 1016
+  },
+  "lunch": {
+    "widths": [
+      440,
+      768,
+      890
+    ],
+    "height": 750
+  },
+  "banjara": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      2048
+    ],
+    "height": 1367
+  },
+  "circle": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      2000
+    ],
+    "height": 1333
+  },
+  "biryani": {
+    "widths": [
+      440,
+      768,
+      960
+    ],
+    "height": 617
+  },
+  "oggu": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      2048
+    ],
+    "height": 1362
+  },
+  "bonalu-offerings": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      2048
+    ],
+    "height": 1362
+  },
+  "bonalu-pavilion": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      2048
+    ],
+    "height": 1362
+  },
+  "bonalu-preparations": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      2048
+    ],
+    "height": 1362
+  },
+  "bonalu-pot": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      2048
+    ],
+    "height": 1362
+  },
+  "festival-shrine": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1200
+    ],
+    "height": 1600
+  },
+  "community-pavilion": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      2048
+    ],
+    "height": 1362
+  },
+  "community-families": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      2048
+    ],
+    "height": 1362
+  },
+  "community-generations": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      2048
+    ],
+    "height": 1362
+  },
+  "community-bathukamma": {
+    "widths": [
+      440,
+      768,
+      1080,
+      1440,
+      1600
+    ],
+    "height": 1200
+  }
+}
