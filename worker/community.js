@@ -1,11 +1,11 @@
 import { apply, lookup, matchMember } from './members.js'
 import { field, emailOf, query, requireThat, numberOf, digest, hex } from './common.js'
 import { stLouisDate, isEventDate } from '../src/content/events.js'
-import { committee, trustees } from '../src/content/organization.js'
+import { committee } from '../src/content/organization.js'
 
 export async function catalog(db, admin = false) {
   const where = admin ? '' : 'WHERE e.published=1 AND e.event_date>=?'
-  const [events, offices] = await db.batch([
+  const [events, offices, trustees] = await db.batch([
     query(
       db,
       `SELECT e.id,t.name AS title,e.event_date AS date,e.event_time AS time,
@@ -17,26 +17,64 @@ export async function catalog(db, admin = false) {
       ORDER BY e.event_date,e.id`,
       ...(admin ? [] : [stLouisDate()]),
     ),
-    query(db, 'SELECT title,trustee_id,revision FROM trustee_offices ORDER BY rowid'),
+    query(
+      db,
+      `SELECT o.title AS role, t.id, coalesce(t.name,'') AS name, o.revision
+      FROM trustee_offices o LEFT JOIN trustees t ON t.id=o.trustee_id AND t.active=1
+      ORDER BY o.rowid`,
+    ),
+    query(db, 'SELECT id,name FROM trustees WHERE active=1 ORDER BY rowid'),
   ])
   return {
     events: events.results.map((e) => ({ ...e, groups: JSON.parse(e.groups) })),
-    committee: offices.results.map((row) => ({
-      id: row.trustee_id,
-      role: row.title,
-      name: trustees.find((t) => t.id === row.trustee_id)?.name || '',
-    })),
+    trustees: trustees.results,
+    committee: offices.results.map(({ id, role, name }) => ({ id, role, name })),
     ...(admin && { revision: offices.results[0].revision }),
   }
+}
+
+export async function addTrustee(db, body, adminId) {
+  const name = field(body.name, 'trustee name', 120).normalize('NFC').replace(/\s+/g, ' ')
+  requireThat(/\p{L}/u.test(name) && !/[\p{Cc}<>]/u.test(name), 'Enter the trustee’s full name.')
+  // Restore returning trustees under their original ID so portraits still match.
+  const trustee = await query(
+    db,
+    `INSERT INTO trustees(id,name,name_key,updated_by) VALUES(?,?,?,?)
+     ON CONFLICT(name_key) DO UPDATE SET name=excluded.name,active=1,
+       updated_by=excluded.updated_by,updated_at=unixepoch()
+     WHERE trustees.active=0 RETURNING id,name`,
+    crypto.randomUUID(),
+    name,
+    name.toLowerCase(),
+    adminId,
+  ).first()
+  requireThat(trustee, 'This name is already on the trustee list.', 409)
+  return trustee
+}
+
+export async function removeTrustee(db, id, body, adminId) {
+  // The office assignment must still match the one the administrator saw.
+  const removed = await query(
+    db,
+    `UPDATE trustees SET active=0,updated_at=unixepoch(),updated_by=?
+     WHERE id=? AND active=1 AND (SELECT revision FROM trustee_offices LIMIT 1)=?
+     RETURNING id`,
+    adminId,
+    id,
+    numberOf(body.revision),
+  ).first()
+  requireThat(removed, 'The team has changed. Refresh and review the current assignments.', 409)
 }
 
 export async function saveOffices(db, body, adminId) {
   const { assignments, revision } = body
   requireThat(Array.isArray(assignments) && assignments.length === committee.length)
   const filled = assignments.filter((id) => id !== null)
+  const { results } = await query(db, 'SELECT id FROM trustees WHERE active=1').all()
+  const activeIds = new Set(results.map((t) => t.id))
   requireThat(
-    filled.every((id) => trustees.some((t) => t.id === id)),
-    'Choose a trustee from the list.',
+    filled.every((id) => activeIds.has(id)),
+    'Choose a current trustee from the list.',
   )
   requireThat(new Set(filled).size === filled.length, 'Assign each trustee to only one office.')
   // Clear and reassign as one transaction, allowing direct role swaps.

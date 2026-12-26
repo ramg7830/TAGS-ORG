@@ -19,8 +19,11 @@ export default function App() {
   const [admin, setAdmin] = useState(location.hash === '#admin')
   const [live, setLive] = useState(null)
   const [offline, setOffline] = useState(false)
-  const { organization, slides, festivals, culture, gallery, membership, trustees, images } = content
-  const { events, committee } = live || content
+  const { organization, slides, festivals, culture, gallery, membership, images } = content
+  const events = live?.events ?? content.events
+  // Only show the current public roster, including after a trustee is removed.
+  const trustees = live?.trustees ?? []
+  const committee = live?.committee ?? []
   const openForm = (kind, selected) => setDialog({ kind, selected })
 
   useEffect(() => {
@@ -33,7 +36,10 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (admin) return
+    if (admin) {
+      setLive(null)
+      return
+    }
     let active = true
     api('community')
       .then((result) => {
@@ -57,7 +63,7 @@ export default function App() {
     if (window.location.hash) {
       document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ behavior: 'instant' })
     }
-  }, [admin])
+  }, [admin, Boolean(live)])
 
   if (admin) return <Admin organization={organization} />
   return (

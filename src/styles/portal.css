@@ -527,3 +527,114 @@
 .id-receipt .contact-help {
   margin-top: 6px;
 }
+
+.admin-main .trustee-count {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 4px;
+  padding: 3px 10px;
+  border-radius: 20px;
+  font:
+    700 0.95rem/1.45 'DM Sans',
+    sans-serif;
+  letter-spacing: 0;
+  background: #e4f3e8;
+  color: var(--forest);
+}
+.tags-form.add-trustee {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  padding: 16px;
+  border-radius: 10px;
+  background: #f4f7ef;
+}
+.add-trustee .button {
+  min-height: 46px;
+  padding-block: 10px;
+}
+.add-trustee .button:disabled {
+  cursor: default;
+}
+.trustee-list {
+  --diameter: 44px;
+  list-style: none;
+  padding: 0;
+  margin: 22px 0 0;
+}
+.trustee-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 0;
+  line-height: 1.4;
+  border-top: 1px solid var(--line);
+}
+.trustee-list li:last-child {
+  padding-bottom: 0;
+}
+.trustee-list .portrait {
+  background: var(--forest);
+}
+.trustee-list p {
+  font-size: 0.91rem;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.remove-trustee {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  padding: 10px;
+  min-height: 44px;
+  color: var(--wine);
+  font-weight: 650;
+  font-size: 0.93rem;
+  border-radius: 6px;
+}
+.remove-trustee:hover {
+  background: #ffebe7;
+}
+.confirm-removal {
+  scroll-margin-block: 16px;
+  grid-column: 1/-1;
+  background: #fff3ed;
+  border-radius: 8px;
+  padding: 14px;
+}
+.confirm-removal p {
+  color: var(--wine-dark);
+  font-weight: 600;
+  margin: 0 0 12px;
+}
+.confirm-removal .button {
+  padding: 10px 15px;
+  font-size: 0.9rem;
+}
+.remove-confirm {
+  color: white;
+  background: var(--wine);
+}
+.remove-confirm:hover {
+  background: var(--wine-dark);
+}
+@media (max-width: 640px) {
+  .admin-main nav button:nth-child(4) {
+    grid-column: 1/-1;
+    grid-row: 3;
+  }
+  .tags-form.add-trustee {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px;
+  }
+  .trustee-list {
+    --diameter: 36px;
+  }
+  .trustee-list li {
+    gap: 10px;
+  }
+  .remove-trustee {
+    padding-inline: 0;
+    font-size: 0.85rem;
+  }
+}

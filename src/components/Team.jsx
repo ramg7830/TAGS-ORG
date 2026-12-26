@@ -14,7 +14,7 @@ const portraits = Object.fromEntries(
   Object.entries(files).map(([path, url]) => [path.split('/').pop().split('.')[0], url]),
 )
 
-function Portrait({ member }) {
+export function Portrait({ member }) {
   const [failed, setFailed] = useState(null)
   const src = member.name && (member.photo || portraits[member.id])
   return (
@@ -65,7 +65,7 @@ export default function Team({ committee, trustees, email }) {
     <section className="team" id="members" aria-labelledby="members-title">
       <div className="wrap">
         <h2 id="members-title"><Flourish />Our Team<Flourish /></h2>
-        <TeamGroup title="Founding Trustees" people={trustees} />
+        <TeamGroup title="Trustees" people={trustees} />
         <TeamGroup title="Executive Committee" people={committee} officers />
         {!committee.length && !trustees.length &&
           <a className="button button-outline" href={emailLink(email, 'TAGS leadership')}>

@@ -10,19 +10,21 @@ import {
   RefreshCw,
   UsersRound,
   Landmark,
+  ContactRound,
   ClipboardList,
 } from 'lucide-react'
 import { Brand } from './Header'
 import { api, clockTime } from '../api'
 import { formatDues, plans } from '../content/membership'
 import { eventDateLabel, stLouisDate } from '../content/events'
-import { trustees } from '../content/organization'
+import Trustees from './Trustees'
 
 const tabs = [
   ['Members', UsersRound],
   ['Events', CalendarDays],
   ['Signups', ClipboardList],
-  ['Trustee roles', Landmark],
+  ['Executives Committee', Landmark],
+  ['Trustees', ContactRound],
 ]
 
 function Login({ onLogin, busy }) {
@@ -277,15 +279,15 @@ function EventsPanel({ items, ...props }) {
 function Offices({ data, save, busy }) {
   return (
     <>
-      <h2>Trustee roles</h2>
-      <p>Assign one office per trustee. These changes update Our Team and do not grant admin access.</p>
+      <h2>Executives Committee</h2>
+      <p>Assign up to one office per trustee. Manage the list of available names under Trustees.</p>
       <form
         className="tags-form"
         key={data.revision}
         onSubmit={(e) => {
           e.preventDefault()
           const assignments = new FormData(e.currentTarget).getAll('trustee').map((id) => id || null)
-          save('offices', 'PUT', { assignments, revision: data.revision }, 'Executive Committee updated.')
+          save('offices', 'PUT', { assignments, revision: data.revision }, 'Executives Committee updated.')
         }}
       >
         {data.committee.map((c) => (
@@ -293,7 +295,7 @@ function Offices({ data, save, busy }) {
             {c.role}
             <select name="trustee" defaultValue={c.id || ''}>
               <option value="">Position open</option>
-              {trustees.map((t) => (
+              {data.trustees.map((t) => (
                 <option value={t.id} key={t.id}>
                   {t.name}
                 </option>
@@ -529,7 +531,8 @@ export default function Admin({ organization }) {
           <section className="admin-panel" aria-busy={busy}>
             {tab === 'Members' && <Applications items={data.memberships} save={save} busy={busy} />}
             {tab === 'Events' && <EventsPanel key={version} items={data.events} save={save} busy={busy} />}
-            {tab === 'Trustee roles' && <Offices data={data} save={save} busy={busy} />}
+            {tab === 'Trustees' && <Trustees key={version} data={data} save={save} busy={busy} />}
+            {tab === 'Executives Committee' && <Offices data={data} save={save} busy={busy} />}
             {tab === 'Signups' && <Signups key={version} events={data.events} onExpired={expire} />}
           </section>
         )}

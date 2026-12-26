@@ -5,6 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { randomBytes, createHash } from 'node:crypto'
 import worker from '../worker/index.js'
 import { stLouisDate } from '../src/content/events.js'
+import { trustees as originalTrustees } from '../src/content/organization.js'
 
 const origin = 'https://telanganastl.org'
 const person = { firstName: 'Anu', lastName: 'Rao', email: 'anu@example.org', phone: '(314) 555-1212' }
@@ -202,6 +203,70 @@ test('trustee swaps publish together and never change admin roles', async () => 
     assignments,
   )
   assert.equal(db.prepare('SELECT count(*) n FROM user_roles').get().n, 1)
+})
+
+test('only admins manage the public trustee roster and restored trustees keep their portrait IDs', async () => {
+  const { call, login, db } = setup()
+  const before = await call('community')
+  assert.deepEqual(
+    before.trustees,
+    originalTrustees.map(({ id, name }) => ({ id, name })),
+  )
+  assert.equal(before.revision, undefined)
+  const { id, name } = before.trustees.at(-1)
+  const path = 'admin/trustees/' + id
+  await call('admin/trustees', 'POST', { name: 'Someone New' }, 401)
+  await call(path, 'DELETE', { revision: 1 }, 401)
+  await login()
+  await call(path, 'DELETE', { revision: 1 }, 403, { Origin: 'https://other.example' })
+  for (const value of ['', '   ', '<script>', 'a'.repeat(121), 5]) {
+    await call('admin/trustees', 'POST', { name: value }, 400)
+  }
+  await call('admin/trustees', 'POST', { name: '  SHARATH   rao  ' }, 409)
+  const { revision } = await call('admin/dashboard')
+  await call(path, 'DELETE', { revision })
+  const after = await call('community')
+  assert.deepEqual(after.committee, before.committee)
+  assert(!after.trustees.some((t) => t.id === id))
+  const restored = await call('admin/trustees', 'POST', { name }, 201)
+  assert.deepEqual(restored, { id, name })
+  await call(path, 'DELETE', { revision }, 409)
+  assert.deepEqual((await call('community')).trustees, before.trustees)
+  assert.equal(db.prepare('SELECT count(*) n FROM user_roles').get().n, 1)
+})
+
+test('new trustees can hold office and removal clears only their position, invalidating stale forms', async () => {
+  const { call, login, db } = setup()
+  await login()
+  const added = await call('admin/trustees', 'POST', { name: '  Priya    Reddy ', role: 'Admin' }, 201)
+  assert.equal(added.name, 'Priya Reddy')
+  assert.deepEqual((await call('community')).trustees.at(-1), added)
+  const path = 'admin/trustees/' + added.id
+  const { committee, revision } = await call('admin/dashboard')
+  const assignments = committee.map((t) => t.id)
+  assignments[0] = added.id
+  await call('admin/offices', 'PUT', { assignments, revision })
+  await call(path, 'DELETE', { revision }, 409)
+  const updated = await call('admin/dashboard')
+  assert.deepEqual(updated.committee[0], { ...added, role: 'President' })
+  await call(path, 'DELETE', { revision: updated.revision })
+  const removed = await call('admin/dashboard')
+  assert.equal(removed.committee[0].id, null)
+  assert.equal(removed.committee[0].name, '')
+  assert.deepEqual(removed.committee.slice(1), committee.slice(1))
+  assert(!JSON.stringify(await call('community')).includes(added.name))
+  assert.equal(removed.revision, updated.revision + 1)
+  await call('admin/offices', 'PUT', { assignments, revision: removed.revision }, 400)
+  await call(
+    'admin/offices',
+    'PUT',
+    { assignments: committee.map((t) => t.id), revision: updated.revision },
+    409,
+  )
+  assert.equal((await call('community')).committee[0].id, null)
+  assert.equal(db.prepare('SELECT count(*) n FROM users').get().n, 1)
+  assert.equal(db.prepare('SELECT count(*) n FROM user_roles').get().n, 1)
+  assert.equal(db.prepare('SELECT updated_by FROM trustees WHERE id=?').get(added.id).updated_by, 1)
 })
 
 test('expired and disabled sessions are rejected and cannot be reused', async () => {

@@ -1,7 +1,17 @@
 import { forget, remember, sessionHash } from './autofill.js'
 import { lookup, reissue } from './members.js'
 import { login, authorize } from './auth.js'
-import { catalog, membershipList, review, roster, saveEvent, saveOffices, submit } from './community.js'
+import {
+  addTrustee,
+  removeTrustee,
+  catalog,
+  membershipList,
+  review,
+  roster,
+  saveEvent,
+  saveOffices,
+  submit,
+} from './community.js'
 import { digest, Problem, json, numberOf, requireThat } from './common.js'
 
 async function readBody(request, url) {
@@ -103,6 +113,12 @@ async function api(request, env, url) {
     }
     if (route === 'POST /api/admin/events') return json(await saveEvent(db, body), 201)
     if (method === 'PUT' && event) return json(await saveEvent(db, body, numberOf(event[1])))
+    if (route === 'POST /api/admin/trustees') return json(await addTrustee(db, body, session.user_id), 201)
+    const trustee = /^\/api\/admin\/trustees\/([a-z0-9-]+)$/.exec(path)
+    if (method === 'DELETE' && trustee) {
+      await removeTrustee(db, trustee[1], body, session.user_id)
+      return json({ ok: true })
+    }
     if (route === 'PUT /api/admin/offices') {
       await saveOffices(db, body, session.user_id)
       return json({ ok: true })

@@ -1,6 +1,6 @@
 # TAGS database design
 
-[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Annual memberships](migrations/0004_annual_memberships.sql) · [Autofill sessions](migrations/0005_member_autofill_sessions.sql) · [Participation IDs](migrations/0006_participation_member_ids.sql) · [Example records and reports](example.sql)
+[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Annual memberships](migrations/0004_annual_memberships.sql) · [Autofill sessions](migrations/0005_member_autofill_sessions.sql) · [Participation IDs](migrations/0006_participation_member_ids.sql) · [Trustees](migrations/0007_trustees.sql) · [Example records and reports](example.sql)
 
 Use one profile per person and one event per dated celebration. For example, a person can volunteer for two Bathukamma groups, give twice, and RSVP for four people. That adds **one volunteer, four attendees, and the sum of both gifts** to the event report.
 
@@ -80,7 +80,7 @@ Use the [Worker entry point](../worker/index.js) for route definitions. Only the
 
 | Route | Purpose |
 | --- | --- |
-| GET /api/community | Published events from today onward, open groups and current public offices |
+| GET /api/community | Published events from today onward, open groups, active trustees and current public offices |
 | POST /api/memberships | Supply plan (`family_annual` or `single_annual`), age, gender and transactionId with the primary contact. The API sets the St. Louis year and rejects a stale year. Family Annual accepts up to three additional `familyMembers` with firstName, lastName, age and gender. An optional address object holds street1, street2, city, county, state, zip and country. The Worker records 5,000 cents for Family Annual or 2,500 cents for Single Annual. The Zelle reference and approval do not mark the fee paid. |
 | POST /api/member-lookup | For `volunteers`, `rsvps` and `pledges` send `kind` and one ID, email or phone in `memberId`. Outside a matching session, send a second distinct detail in `memberContact`. Repeat the same fields on submission. A full code still works by itself. The API supports address lookup for kind=memberships. The registration screen uses manual entry and does not call this endpoint. |
 | POST /api/member-forget | Expire the autofill cookie and revoke its session. |
@@ -90,11 +90,17 @@ Use the [Worker entry point](../worker/index.js) for route definitions. Only the
 | POST /api/pledges | Event or general pledge in USD. The request UUID prevents duplicate retries. Pledges are separate from funds received. |
 | POST /api/login | Email and generated sign-in key for an enabled admin |
 | POST /api/admin/logout | End the current session and clear its cookie |
-| GET /api/admin/dashboard | At most 200 recent applications with pending first, all events including drafts, and current office assignments |
+| GET /api/admin/dashboard | At most 200 recent applications with pending first, all events including drafts, active trustees and current office assignments |
 | PATCH /api/admin/memberships/:id | Decide a pending application once. Record the reviewer and time. |
 | POST /api/admin/events · PUT /api/admin/events/:id | Create or edit an event with its groups. Edits require the current revision. |
 | GET /api/admin/roster/:id | Private RSVP, volunteer and pledge lists. Use `general` for pledges without an event. |
+| POST /api/admin/trustees | Supply the public display `name`. Active names must be unique after normalizing case and whitespace. Re-adding an inactive name preserves its portrait ID. |
+| DELETE /api/admin/trustees/:id | Supply the dashboard `revision` in the JSON body. Deactivate the trustee and vacate any assigned office together. |
 | PUT /api/admin/offices | Save all six roles in one transaction using the current revision. One office per trustee, with vacancies allowed. |
+
+### Public team
+
+Migration 0007 seeds the thirteen existing trustees with their original portrait IDs. Public responses expose only active IDs and names. The dashboard records which admin changed a trustee and when. The six offices share a revision, which advances when a trustee is removed or assignments change. Refresh after a stale edit. Managing the public list has no effect on site credentials, memberships or account permissions.
 
 ### Member autofill and payment references
 

@@ -49,12 +49,12 @@ An administrator can replace a lost code from **Members → Approved → Replace
 
 ## Edit content
 
-Admins publish events and officer assignments from the dashboard. Other site content comes from [src/content](src/content).
+Admins publish events, trustees and officer assignments from the dashboard. Other site content comes from [src/content](src/content).
 
 | What to change | Where and how |
 | --- | --- |
 | Organization, contact and social links | [organization.js](src/content/organization.js) holds the identity, welcome text, email, location and `socials`. Add verified entries as `{ name, url }`. Also update the no-script email and metadata in [index.html](index.html). |
-| Team | Use Admin → Trustee roles to update the Executive Committee. The 13 trustee names and portrait IDs live in [organization.js](src/content/organization.js). Preserve stable IDs and migrate the office table before changing the set of offices. |
+| Team | Use **Admin → Trustees** to add a full name or confirm removal from Our Team. Use **Executives Committee** to assign offices. Removal opens any office the person holds. Adding the same name again restores the original portrait ID and leaves office assignments up to the admin. New names display initials. See the [portrait guide](src/portraits/README.md). |
 | Profile photos | Save a web-ready headshot in [src/portraits](src/portraits/) using the person’s ID as the filename. See the [portrait guide](src/portraits/README.md) for all 13 filenames. No edits to the layout or gallery are needed. |
 | Membership | Set plan names, fees in cents and the Zelle recipient in [membership.js](src/content/membership.js). Set the description, email subject and benefits in [organization.js](src/content/organization.js). |
 | Events | Use Admin → Events. Save as a draft or publish to open the forms. Dates use St. Louis time. An event stays open until the end of its date. Removing a group hides it from new signups and retains previous volunteers. |
