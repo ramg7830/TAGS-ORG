@@ -67,7 +67,11 @@ Replace `originals/tags-logo.jpg` with the approved square crest and run `npm ru
 
 ## Cloudflare Workers Static Assets
 
-Use Node 24 and run `npm ci` from the project root. Sign in with `npx wrangler login` using the Cloudflare account that manages telanganastl.org. Run `npm run deploy` to test, build and publish the site. To check a build locally without publishing, run `npm run build && npx wrangler deploy --dry-run`.
+The [deployment workflow](.github/workflows/deploy.yml) runs on pushes to `main`. GitHub Actions installs locked dependencies with Node 24, runs the tests and builds the site. Only after those steps succeed does Wrangler publish the static site. This workflow leaves the database schema untouched.
+
+Store `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in [Actions repository secrets](https://github.com/ramg7830/TAGS-ORG/settings/secrets/actions). Only the deployment step receives these values. Check [deployment runs](https://github.com/ramg7830/TAGS-ORG/actions/workflows/deploy.yml) for results.
+
+For manual deployment, use Node 24 and run `npm ci` from the project root. Sign in with `npx wrangler login` using the Cloudflare account that manages telanganastl.org. Run `npm run deploy` to test, build and publish the site. To check a build locally without publishing, run `npm run build && npx wrangler deploy --dry-run`.
 
 [wrangler.jsonc](wrangler.jsonc) serves only `dist/` on [telanganastl.org](https://telanganastl.org/) and [www.telanganastl.org](https://www.telanganastl.org/). Cloudflare manages DNS and HTTPS for both custom domains. The site uses the root domain for search and sharing. After deployment check the homepage, gallery, team and [sharing image](https://telanganastl.org/media/tags-social.jpg).
 
