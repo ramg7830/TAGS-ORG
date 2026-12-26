@@ -1,6 +1,6 @@
 # TAGS database design
 
-[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Example records and reports](example.sql)
+[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Example records and reports](example.sql)
 
 Use one profile per person and one event per dated celebration. For example, a person can volunteer for two Bathukamma groups, give twice, and RSVP for four people. That adds **one volunteer, four attendees, and the sum of both gifts** to the event report.
 
@@ -22,6 +22,8 @@ erDiagram
     users ||--o{ user_roles : has
     roles ||--o{ user_roles : defines
     users ||--o{ memberships : holds
+    users ||--o| member_cards : identifies
+    addresses |o--o{ memberships : records
     memberships ||--o{ membership_payments : receives
     event_types ||--o{ events : categorizes
     events ||--o{ event_volunteer_groups : organizes
@@ -77,7 +79,9 @@ Use the [Worker entry point](../worker/index.js) for route definitions. Only the
 | Route | Purpose |
 | --- | --- |
 | GET /api/community | Published events from today onward, open groups and current public offices |
-| POST /api/memberships | Pending application for Family Annual or Life. Approval assigns Member. Unset dues remain unpaid. |
+| POST /api/memberships | A pending application needs a transactionId. An optional address object holds street1, street2, city, county, state, zip and country. Approval assigns Member. Unset dues remain unpaid. |
+| POST /api/member-lookup | Supply memberId and kind. Returns the contact for a verified full code. Only the memberships form retrieves an address. |
+| POST /api/admin/memberships/:id/reissue | Replace the private autofill code for a verified applicant after approval. The admin receives the new full value once. |
 | POST /api/rsvps | First RSVP per matching contact and open event, including 1–100 guests and an optional Bathukamma answer |
 | POST /api/volunteers | One signup per matching contact and open group |
 | POST /api/pledges | Event or general pledge in USD. The request UUID prevents duplicate retries. Pledges are separate from funds received. |
@@ -88,6 +92,14 @@ Use the [Worker entry point](../worker/index.js) for route definitions. Only the
 | POST /api/admin/events · PUT /api/admin/events/:id | Create or edit an event with its groups. Edits require the current revision. |
 | GET /api/admin/roster/:id | Private RSVP, volunteer and pledge lists. Use `general` for pledges without an event. |
 | PUT /api/admin/offices | Save all six roles in one transaction using the current revision. One office per trustee, with vacancies allowed. |
+
+### Member autofill and payment references
+
+A new applicant receives one full private Member ID on the first successful application. It combines a stable TAGS reference with a randomly generated private code. The reference appears in admin review. The API verifies the digest of the private portion at both lookup and submission. Anyone with the full value can retrieve personal information. Keep it out of logs, URLs and analytics. The **GET** button uses a same-origin JSON POST and no-store responses. Lookups have a separate limit of 30 per minute per IP per Cloudflare location. Public forms do not require an account. The code grants no admin access.
+
+Migration 0003 assigns references to existing applicants and members. After confirming ownership, an admin can issue a private code on an approved application. Replacing a code preserves the reference. Declining the only remaining application disables that code. A repeat application with matching guest details never discloses an existing code. Address changes reach the profile when an admin approves the application. A renewal must use the full ID to replace the saved autofill address.
+
+Application transaction references are unique across pending and approved applications, ignoring case. A repeated membership or payment reference returns HTTP 409. Historical rows can lack a reference. This text is self-reported and independent of settled funds in `membership_payments`. The public lookup omits all transaction references, comments and past answers.
 
 The public forms match guest records by a normalized combination of first name, last name, phone and email. Unverified submissions cannot update existing entries. Repeating an RSVP, volunteer assignment or membership application keeps the original. Contact changes can create separate records, so administrators should verify applications before approval. A submitted pledge is a commitment only. No card collection, automatic receipts, expenses or export functionality is included.
 

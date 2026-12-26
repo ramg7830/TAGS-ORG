@@ -1,3 +1,4 @@
+import { apply, lookup } from './members.js'
 import { field, emailOf, query, requireThat, numberOf, digest, hex } from './common.js'
 import { stLouisDate, isEventDate } from '../src/content/events.js'
 import { committee, trustees } from '../src/content/organization.js'
@@ -137,8 +138,12 @@ export async function membershipList(db) {
     await query(
       db,
       `SELECT m.id, m.membership_type AS plan, m.membership_year AS year,
-      m.status, m.comments, u.first_name AS firstName,u.last_name AS lastName,u.email,u.phone
+      m.status, m.comments, u.first_name AS firstName,u.last_name AS lastName,u.email,u.phone,
+      c.member_ref AS memberRef, m.payment_transaction_id AS transactionId,
+      a.street1,a.street2,a.city,a.county,a.state,a.zip,a.country
     FROM memberships m JOIN users u ON m.user_id=u.id
+    LEFT JOIN addresses a ON a.id=m.address_id
+    LEFT JOIN member_cards c ON c.user_id=u.id
     ORDER BY m.status='pending' DESC, m.id DESC LIMIT 200`,
     ).all()
   ).results
@@ -182,17 +187,37 @@ export async function roster(db, id) {
   return { rsvps: results[0].results, volunteers: results[1].results, pledges: results[2].results }
 }
 
-// All unauthenticated submissions are insert-only. Matching contact information
-// cannot be used to read, change, or claim a record, even for an administrator.
+// A private ID resolves to its existing user. Manual entry never updates the stored contact.
 export async function submit(db, kind, body) {
-  const first = field(body.firstName, 'first name', 60)
-  const last = field(body.lastName, 'last name', 60)
-  const email = emailOf(body.email)
-  const phone = field(body.phone, 'phone', 25).replace(/[\s().+-]/g, '')
-  requireThat(/^\d{7,15}$/.test(phone), 'Enter a valid phone number with an area code.')
   const comments = field(body.comments, 'comments', 600, false)
-  const key = hex(await digest(JSON.stringify([first.toLowerCase(), last.toLowerCase(), email, phone])))
-  const person = '(SELECT id FROM users WHERE guest_key=?)'
+  const memberId = field(body.memberId, 'Member ID', 80, false)
+  const contactQueries = []
+  let key, person
+  if (memberId) {
+    const verified = await lookup(db, memberId, false)
+    key = verified.userId
+    person = '?'
+  } else {
+    const first = field(body.firstName, 'first name', 60)
+    const last = field(body.lastName, 'last name', 60)
+    const email = emailOf(body.email)
+    const phone = field(body.phone, 'phone', 25).replace(/[\s().+-]/g, '')
+    requireThat(/^\d{7,15}$/.test(phone), 'Enter a valid phone number with an area code.')
+    key = hex(await digest(JSON.stringify([first.toLowerCase(), last.toLowerCase(), email, phone])))
+    person = '(SELECT id FROM users WHERE guest_key=?)'
+    contactQueries.push(
+      query(
+        db,
+        `INSERT INTO users(first_name,last_name,email,phone,guest_key)
+      VALUES(?,?,?,?,?) ON CONFLICT(guest_key) DO NOTHING`,
+        first,
+        last,
+        email,
+        phone,
+        key,
+      ),
+    )
+  }
   const today = stLouisDate()
   const eventId =
     kind === 'memberships' || (kind === 'pledges' && !body.eventId) ? null : numberOf(body.eventId)
@@ -202,16 +227,7 @@ export async function submit(db, kind, body) {
     requireThat(await query(db, valid, eventId, today).first(), 'This event is no longer open.', 409)
   let insert
   if (kind === 'memberships') {
-    requireThat(['family_annual', 'life'].includes(body.plan), 'Choose a membership plan.')
-    insert = query(
-      db,
-      `INSERT INTO memberships(user_id,membership_type,membership_year,comments,submitted_at)
-      VALUES (${person},?,?,?,unixepoch()) ON CONFLICT DO NOTHING`,
-      key,
-      body.plan,
-      Number(today.slice(0, 4)),
-      comments,
-    )
+    return apply(db, body, person, key, contactQueries, today, comments)
   } else if (kind === 'pledges') {
     const amount = field(body.amount, 'pledge amount', 10)
     requireThat(
@@ -266,17 +282,5 @@ export async function submit(db, kind, body) {
       comments,
     )
   }
-  await db.batch([
-    query(
-      db,
-      `INSERT INTO users(first_name,last_name,email,phone,guest_key)
-      VALUES(?,?,?,?,?) ON CONFLICT(guest_key) DO NOTHING`,
-      first,
-      last,
-      email,
-      phone,
-      key,
-    ),
-    insert,
-  ])
+  await db.batch([...contactQueries, insert])
 }

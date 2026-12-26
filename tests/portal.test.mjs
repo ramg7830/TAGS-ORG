@@ -49,7 +49,7 @@ function setup() {
     },
   }
   const limiter = { limit: () => ({ success: true }) }
-  const env = { DB, SIGNINS: limiter, SUBMISSIONS: limiter }
+  const env = { DB, SIGNINS: limiter, SUBMISSIONS: limiter, LOOKUPS: limiter }
   const key = randomBytes(32).toString('hex')
   const hash = 'key-v1:' + createHash('sha256').update(key).digest('hex')
   db.exec(`INSERT INTO users(first_name,last_name,email) VALUES ('System','Admin','anu@example.org');
@@ -109,9 +109,16 @@ test('admin access requires a valid session and current role, and rejects cross-
 
 test('a public application cannot claim an existing account or grant itself access', async () => {
   const { call, db, login } = setup()
-  const body = { ...person, plan: 'family_annual', status: 'approved', role: 'Admin', user_id: 1 }
+  const body = {
+    ...person,
+    plan: 'family_annual',
+    transactionId: 'receipt-1',
+    status: 'approved',
+    role: 'Admin',
+    user_id: 1,
+  }
   await call('memberships', 'POST', body, 202)
-  await call('memberships', 'POST', body, 202)
+  await call('memberships', 'POST', body, 409)
   await call('memberships', 'POST', { ...body, plan: 'admin' }, 400)
   await login()
   const { memberships } = await call('admin/dashboard')
@@ -127,7 +134,7 @@ test('a public application cannot claim an existing account or grant itself acce
     db.prepare('SELECT name FROM user_roles JOIN roles ON role_id=roles.id WHERE user_id=2').get().name,
     'Member',
   )
-  await call('memberships', 'POST', { ...body, plan: 'life' }, 202)
+  await call('memberships', 'POST', { ...body, plan: 'life', transactionId: 'receipt-2' }, 202)
   await call('admin/memberships/2', 'PATCH', { status: 'cancelled' })
   assert.equal(db.prepare('SELECT count(*) n FROM user_accounts').get().n, 1)
 })
@@ -204,4 +211,170 @@ test('expired and disabled sessions are rejected and cannot be reused', async ()
   ).run(createHash('sha256').update(token).digest())
   await call('admin/dashboard', 'GET', undefined, 401, { Cookie: '__Host-tags=' + token })
   assert.equal(db.prepare("SELECT count(*) AS n FROM session_history WHERE status='expired'").get().n, 1)
+})
+
+const registration = { ...person, plan: 'family_annual', transactionId: 'receipt-2026-F' }
+const address = {
+  street1: '123 Example Lane',
+  street2: 'Apt 2',
+  city: 'St. Louis',
+  county: 'St. Louis',
+  state: 'MO',
+  zip: '01234',
+  country: 'US',
+}
+
+test('registration requires a reference, accepts no address, and rolls back duplicate submissions', async () => {
+  const { db, call } = setup()
+  for (const transactionId of [null, undefined, '', '  ', 42, 'X'.repeat(129)])
+    await call('memberships', 'POST', { ...registration, transactionId }, 400)
+  await call('memberships', 'POST', { ...registration, address: { city: 'Test' } }, 400)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM memberships').get().n, 0)
+  const result = await call('memberships', 'POST', registration, 202)
+  assert.match(result.memberId, /^TAGS-[A-F0-9]{10}\.[a-f0-9]{32}$/)
+  await call(
+    'memberships',
+    'POST',
+    { ...registration, address, email: 'other@example.com', transactionId: ' receipt-2026-f ' },
+    409,
+  )
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM addresses').get().n, 0)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM users').get().n, 2)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM membership_payments').get().n, 0)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM member_cards').get().n, 1)
+  const other = await call(
+    'memberships',
+    'POST',
+    { ...registration, email: 'other@example.com', transactionId: 'other' },
+    202,
+  )
+  assert.notEqual(other.memberId, result.memberId)
+})
+
+test('only a complete private ID fills the contact and an address is limited to membership', async () => {
+  const { call, login, db } = setup()
+  const { memberId } = await call(
+    'memberships',
+    'POST',
+    { ...registration, address, comments: 'private' },
+    202,
+  )
+  const [ref] = memberId.split('.')
+  await call('member-lookup', 'POST', { memberId: ref }, 404)
+  await call('member-lookup', 'POST', { memberId: ref + '.' + '0'.repeat(32) }, 404)
+  await call('member-lookup', 'POST', { memberId }, 403, { Origin: 'https://unrelated.example' })
+  await call('member-lookup', 'POST', { memberId, kind: 'memberships' }, 403, { 'X-TAGS-Request': '' })
+  await call('admin/memberships/1/reissue', 'POST', {}, 401)
+  const profile = { ...person, phone: '3145551212' }
+  assert.deepEqual(await call('member-lookup', 'POST', { memberId, kind: 'memberships' }), {
+    ...profile,
+    address,
+  })
+  for (const kind of ['rsvps', 'volunteers', 'pledges'])
+    assert.deepEqual(await call('member-lookup', 'POST', { memberId, kind }), profile)
+  await call('pledges', 'POST', { memberId: ref, amount: '1', requestId: crypto.randomUUID() }, 404)
+  await login()
+  const dashboard = await call('admin/dashboard')
+  assert(!JSON.stringify(dashboard).includes(memberId))
+  assert.equal(dashboard.memberships[0].transactionId, registration.transactionId)
+  assert.equal(dashboard.memberships[0].memberRef, ref)
+  assert.equal(dashboard.memberships[0].zip, '01234')
+  await call('admin/memberships/1/reissue', 'POST', {}, 409)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  assert.equal(db.prepare('SELECT address_id FROM users WHERE id=2').get().address_id, 1)
+  const replacement = await call('admin/memberships/1/reissue', 'POST', {})
+  assert.equal(replacement.memberId.split('.')[0], ref)
+  await call('member-lookup', 'POST', { memberId }, 404)
+  assert.deepEqual(await call('member-lookup', 'POST', replacement), profile)
+})
+
+test('renewals and all three other forms reuse one verified user without granting account access', async () => {
+  const { call, login, db } = setup()
+  await login()
+  await call('admin/events', 'POST', event, 201)
+  await call('admin/logout', 'POST', {})
+  const { memberId } = await call('memberships', 'POST', { ...registration, address }, 202)
+  const detail = {
+    memberId,
+    eventId: 1,
+    groupId: 1,
+    attendees: 3,
+    bringing: true,
+    amount: '6.50',
+    requestId: crypto.randomUUID(),
+    email: 'tamper@example.org',
+  }
+  for (const kind of ['rsvps', 'volunteers', 'pledges']) await call(kind, 'POST', detail, 202)
+  for (const table of ['memberships', 'event_rsvps', 'volunteers', 'contribution_pledges'])
+    assert.equal(db.prepare('SELECT user_id FROM ' + table).get().user_id, 2)
+  const result = await call(
+    'memberships',
+    'POST',
+    { ...detail, transactionId: 'life-ref', plan: 'life', address: { ...address, city: 'Ballwin' } },
+    202,
+  )
+  assert.deepEqual(result, { ok: true })
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM member_cards').get().n, 1)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM memberships WHERE user_id=2').get().n, 2)
+  assert.equal((await call('member-lookup', 'POST', { memberId })).email, person.email)
+  await call('admin/dashboard', 'GET', undefined, 401)
+  await call('login', 'POST', { email: person.email, key: memberId }, 401)
+  await login()
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  await call('admin/memberships/2', 'PATCH', { status: 'approved' })
+  const renewed = await call('member-lookup', 'POST', { memberId, kind: 'memberships' })
+  assert.equal(renewed.address.city, 'Ballwin')
+})
+
+test('manual contact matches cannot leak a new address or revive a declined lookup code', async () => {
+  const { call, login } = setup()
+  const { memberId } = await call('memberships', 'POST', registration, 202)
+  await login()
+  await call('admin/memberships/1', 'PATCH', { status: 'cancelled' })
+  await call('member-lookup', 'POST', { memberId }, 404)
+  const next = await call('memberships', 'POST', { ...registration, address }, 202)
+  assert.deepEqual(next, { ok: true })
+  await call('admin/memberships/2', 'PATCH', { status: 'approved' })
+  await call('member-lookup', 'POST', { memberId }, 404)
+  const card = await call('admin/memberships/2/reissue', 'POST', {})
+  const renewal = {
+    ...registration,
+    plan: 'life',
+    transactionId: 'new-transaction',
+    address: { ...address, street1: '456 Another Street' },
+  }
+  await call('memberships', 'POST', renewal, 202)
+  await call('admin/memberships/3', 'PATCH', { status: 'approved' })
+  const info = await call('member-lookup', 'POST', { ...card, kind: 'memberships' })
+  assert.equal(info.address.street1, address.street1)
+})
+
+test('migration assigns one reference to each existing member without exposing old applications', () => {
+  const db = new DatabaseSync(':memory:')
+  const migrate = (name) => db.exec(readFileSync('database/migrations/' + name, 'utf8'))
+  migrate('0001_schema.sql')
+  migrate('0002_community.sql')
+  db.exec(`INSERT INTO users(first_name,last_name,email) VALUES
+    ('First','Member','first@example.org'),('Second','Member','second@example.org'),
+    ('Third','Member','third@example.org'),('Guest','Only','guest@example.org');
+    INSERT INTO user_roles SELECT 1,id FROM roles WHERE name='Member';
+    INSERT INTO user_roles SELECT 2,id FROM roles WHERE name='Member';
+    INSERT INTO memberships(user_id,membership_type,membership_year,status,submitted_at) VALUES
+      (1,'family_annual',2024,'approved',1),(1,'family_annual',2025,'approved',2),
+      (3,'life',2025,'pending',3);`)
+  migrate('0003_member_autofill.sql')
+  const cards = db.prepare('SELECT * FROM member_cards ORDER BY user_id').all()
+  assert.deepEqual(
+    cards.map((card) => card.user_id),
+    [1, 2, 3],
+  )
+  for (const card of cards) {
+    assert.match(card.member_ref, /^TAGS-[A-F0-9]{10}$/)
+    assert.equal(card.lookup_hash, null)
+  }
+  assert.equal(
+    db.prepare('SELECT COUNT(*) n FROM memberships WHERE payment_transaction_id IS NULL').get().n,
+    3,
+  )
+  db.close()
 })

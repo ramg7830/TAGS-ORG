@@ -40,6 +40,14 @@
       }
     },
     {
+      "name": "LOOKUPS",
+      "namespace_id": "8203",
+      "simple": {
+        "limit": 30,
+        "period": 60
+      }
+    },
+    {
       "name": "SIGNINS",
       "namespace_id": "8202",
       "simple": {

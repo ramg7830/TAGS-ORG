@@ -26,6 +26,14 @@ See the [database and API guide](database/README.md) for endpoint behavior, admi
 | `npm run build` | Produce the static website in `dist/`. |
 | `npm run preview` | Preview static assets only. Use npm run dev for the full application. |
 
+## Member ID and public forms
+
+Enter a payment transaction ID to apply for membership. Open the optional address section to include a mailing address. The receipt shows a private Member ID once. Copy the entire value and keep it private. The ID supports autofill while the application is pending. Approval and payment verification are separate decisions.
+
+Use **GET** on membership, RSVP, volunteer and contribution forms to fill the contact fields. On the membership form this also retrieves a saved address. **Clear** returns to manual entry. The transaction ID and event-specific answers must be entered for each new submission.
+
+An administrator can replace a lost code from **Members → Approved → Replace autofill code** after verifying the person. Share the replacement privately. The previous code immediately stops working.
+
 ## Before publication
 
 - **Team.** Confirm the names of the 13 founding trustees, the six Executive Committee roles and permission to publish headshots.

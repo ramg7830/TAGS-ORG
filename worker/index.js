@@ -1,3 +1,4 @@
+import { lookup, reissue } from './members.js'
 import { login, authorize } from './auth.js'
 import { catalog, membershipList, review, roster, saveEvent, saveOffices, submit } from './community.js'
 import { Problem, json, numberOf, requireThat } from './common.js'
@@ -43,16 +44,20 @@ async function api(request, env, url) {
 
   if (method === 'POST' && !path.startsWith('/api/admin/')) {
     const signin = path === '/api/login'
-    const limiter = signin ? env.SIGNINS : env.SUBMISSIONS
+    const limiter = signin ? env.SIGNINS : path === '/api/member-lookup' ? env.LOOKUPS : env.SUBMISSIONS
     const ip = request.headers.get('CF-Connecting-IP') || 'local'
     const { success } = await limiter.limit({ key: ip })
     requireThat(success, 'Too many attempts. Please wait a minute and try again.', 429)
     const body = await readBody(request, url)
     if (signin) return login(request, db, body)
+    if (path === '/api/member-lookup') {
+      const { contact } = await lookup(db, body.memberId, body.kind === 'memberships')
+      return json(contact)
+    }
     const publicForm = /^\/api\/(memberships|volunteers|rsvps|pledges)$/.exec(path)
     if (publicForm) {
-      await submit(db, publicForm[1], body)
-      return json({ ok: true }, 202)
+      const result = await submit(db, publicForm[1], body)
+      return json({ ok: true, ...result }, 202)
     }
   }
   if (path.startsWith('/api/admin/')) {
@@ -70,6 +75,8 @@ async function api(request, env, url) {
     const rosterPath = /^\/api\/admin\/roster\/(general|\d+)$/.exec(path)
     if (method === 'GET' && rosterPath)
       return json(await roster(db, rosterPath[1] === 'general' ? null : numberOf(rosterPath[1])))
+    const replacement = /^\/api\/admin\/memberships\/(\d+)\/reissue$/.exec(path)
+    if (method === 'POST' && replacement) return json(await reissue(db, numberOf(replacement[1])))
     const member = /^\/api\/admin\/memberships\/(\d+)$/.exec(path)
     const event = /^\/api\/admin\/events\/(\d+)$/.exec(path)
     if (method === 'PATCH' && member) {

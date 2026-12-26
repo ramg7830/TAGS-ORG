@@ -1,3 +1,4 @@
+import { MemberReceipt } from './MemberId'
 import { useEffect, useState } from 'react'
 import {
   ArrowLeft,
@@ -54,6 +55,7 @@ function Login({ onLogin, busy }) {
 
 function Applications({ items, save, busy }) {
   const [status, setStatus] = useState('pending')
+  const [replacement, setReplacement] = useState(null)
   const filtered = items.filter((item) => item.status === status)
   return (
     <>
@@ -66,6 +68,15 @@ function Applications({ items, save, busy }) {
         </select>
       </div>
       <p>Approve a registration here. Track dues and payments separately.</p>
+      {replacement && (
+        <div className="replacement">
+          <p>Replacement for {replacement.name}. Share the new code privately with the verified member.</p>
+          <MemberReceipt memberId={replacement.memberId} />
+          <button className="text-link" onClick={() => setReplacement(null)}>
+            Hide code
+          </button>
+        </div>
+      )}
       {items.length === 200 && (
         <p>Showing up to 200 applications, pending first. Refresh after reviewing a batch.</p>
       )}
@@ -80,8 +91,37 @@ function Applications({ items, save, busy }) {
               {plans[m.plan]} · {m.year}
             </p>
             <a href={'mailto:' + m.email}>{m.email}</a> · {m.phone}
+            <p>Member ID · {m.memberRef}</p>
+            <p>Payment transaction ID · {m.transactionId || 'Not provided on original application'}</p>
+            {m.street1 && (
+              <p>
+                Address ·{' '}
+                {[m.street1, m.street2, m.city, m.county, m.state, m.zip, m.country]
+                  .filter(Boolean)
+                  .join(', ')}
+              </p>
+            )}
             {m.comments && <p>{m.comments}</p>}
           </div>
+          {status === 'approved' && (
+            <button
+              type="button"
+              className="button secondary"
+              disabled={busy}
+              onClick={() => {
+                if (
+                  confirm(
+                    'Have you verified this member’s identity? This will invalidate their previous autofill code.',
+                  )
+                )
+                  save('memberships/' + m.id + '/reissue', 'POST', {}, 'Replacement issued.', (result) =>
+                    setReplacement({ ...result, name: m.firstName + ' ' + m.lastName }),
+                  )
+              }}
+            >
+              Replace autofill code
+            </button>
+          )}
           {status === 'pending' && (
             <div className="record-actions">
               <button
@@ -381,9 +421,10 @@ export default function Admin({ organization }) {
     setNotice('')
     setError('')
     let saved = false
+    let response
     try {
       if (path) {
-        await api(path === 'login' ? 'login' : 'admin/' + path, method, body)
+        response = await api(path === 'login' ? 'login' : 'admin/' + path, method, body)
         saved = true
       }
       if (path === 'logout') {
@@ -391,7 +432,7 @@ export default function Admin({ organization }) {
         setTab('Members')
         return
       }
-      after?.()
+      after?.(response)
       setData(await api('admin/dashboard'))
       setVersion((v) => v + 1)
       setNotice(message)

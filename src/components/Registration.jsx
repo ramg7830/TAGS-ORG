@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { ArrowRight, Check, CalendarDays } from 'lucide-react'
+import { Address, addressFields, MemberLookup, MemberReceipt } from './MemberId'
 import { Dialog } from './Dialogs'
 import { api, plans } from '../api'
 import { eventDateLabel, stLouisDate, upcomingEvents } from '../content/events'
@@ -9,7 +10,7 @@ const forms = {
     'Join TAGS',
     'Submit application',
     'Application received',
-    'A TAGS administrator will review your application. We’ll contact you about membership and dues.',
+    'A TAGS administrator will review your application and verify your payment reference.',
   ],
   rsvps: [
     'Event RSVP',
@@ -37,8 +38,14 @@ export default function Registration({ kind, selected, events, onDismiss, email 
   const [eventId, setEventId] = useState(selected || '')
   const [requestId] = useState(() => crypto.randomUUID())
   const [busy, setBusy] = useState(false)
-  const [done, setDone] = useState(false)
+  const [done, setDone] = useState(null)
+  const [looking, setLooking] = useState(false)
+  const [profile, setProfile] = useState(null)
   const [error, setError] = useState('')
+  function loadProfile(contact) {
+    setProfile(contact)
+    setError('')
+  }
   useEffect(() => {
     if (done) receipt.current?.focus()
   }, [done])
@@ -51,13 +58,22 @@ export default function Registration({ kind, selected, events, onDismiss, email 
 
   async function submit(e) {
     e.preventDefault()
-    if (busy) return
+    if (busy || looking) return
     const data = Object.fromEntries(new FormData(e.currentTarget))
+    if (data.memberId.trim() && !profile) {
+      setError('Use GET to load your Member ID, or clear the ID and fill in the form manually.')
+      return
+    }
+    if (member) {
+      if (data.street1 !== undefined)
+        data.address = Object.fromEntries(addressFields.map(([name]) => [name, data[name]]))
+      for (const [name] of addressFields) delete data[name]
+    }
     setBusy(true)
     setError('')
     try {
-      await api(kind, 'POST', { ...data, requestId, bringing: data.bringing === 'on' })
-      setDone(true)
+      const receiptData = await api(kind, 'POST', { ...data, requestId, bringing: data.bringing === 'on' })
+      setDone(receiptData)
     } catch (err) {
       setError(err.message)
     } finally {
@@ -71,6 +87,7 @@ export default function Registration({ kind, selected, events, onDismiss, email 
           <Check size={48} aria-hidden="true" />
           <h2>{success}</h2>
           <p>{message}</p>
+          {done.memberId && <MemberReceipt memberId={done.memberId} />}
           <button ref={receipt} className="button button-green" onClick={onDismiss}>
             Done
           </button>
@@ -94,11 +111,19 @@ export default function Registration({ kind, selected, events, onDismiss, email 
             </div>
           ) : (
             <form className="tags-form" onSubmit={submit}>
+              <MemberLookup
+                kind={kind}
+                profile={profile}
+                onLoad={loadProfile}
+                busy={busy}
+                looking={looking}
+                setLooking={setLooking}
+              />
               {member && (
                 <>
                   <p className="wide">
-                    Apply for a {stLouisDate().slice(0, 4)} family membership or join for life. TAGS will
-                    review your application and confirm dues separately.
+                    Apply for a {stLouisDate().slice(0, 4)} family membership or join for life. Have your
+                    payment reference ready.
                   </p>
                   <label className="wide">
                     Membership type
@@ -183,22 +208,77 @@ export default function Registration({ kind, selected, events, onDismiss, email 
                   )}
                 </>
               )}
-              <label>
-                First name
-                <input name="firstName" autoComplete="given-name" required maxLength={60} />
-              </label>
-              <label>
-                Last name
-                <input name="lastName" autoComplete="family-name" required maxLength={60} />
-              </label>
-              <label>
-                Email
-                <input name="email" type="email" autoComplete="email" required maxLength={254} />
-              </label>
-              <label>
-                Phone
-                <input name="phone" type="tel" autoComplete="tel" required maxLength={25} />
-              </label>
+              <div className="contact-fields" key={profile ? 'filled' : 'manual'}>
+                <label>
+                  First name
+                  <input
+                    name="firstName"
+                    readOnly={!!profile}
+                    defaultValue={profile?.firstName || ''}
+                    autoComplete="given-name"
+                    required
+                    maxLength={60}
+                  />
+                </label>
+                <label>
+                  Last name
+                  <input
+                    name="lastName"
+                    readOnly={!!profile}
+                    defaultValue={profile?.lastName || ''}
+                    autoComplete="family-name"
+                    required
+                    maxLength={60}
+                  />
+                </label>
+                <label>
+                  Email
+                  <input
+                    name="email"
+                    readOnly={!!profile}
+                    defaultValue={profile?.email || ''}
+                    type="email"
+                    autoComplete="email"
+                    required
+                    maxLength={254}
+                  />
+                </label>
+                <label>
+                  Phone
+                  <input
+                    name="phone"
+                    readOnly={!!profile}
+                    defaultValue={profile?.phone || ''}
+                    type="tel"
+                    autoComplete="tel"
+                    required
+                    maxLength={25}
+                  />
+                </label>
+                {member && <Address address={profile?.address} />}
+              </div>
+              {member && (
+                <>
+                  <label className="wide">
+                    Payment transaction ID (required)
+                    <input
+                      name="transactionId"
+                      autoComplete="off"
+                      maxLength={128}
+                      required
+                      pattern=".*\S.*"
+                      placeholder="Reference from your payment receipt"
+                    />
+                  </label>
+                  <p className="wide">
+                    Use the transaction ID only. Never enter a card or bank account number.{' '}
+                    <a className="contact-help" href={'mailto:' + email}>
+                      Contact TAGS about dues
+                    </a>
+                    .
+                  </p>
+                </>
+              )}
               <label className="wide">
                 Comments (optional)
                 <textarea rows="2" name="comments" maxLength={600} />
@@ -212,7 +292,7 @@ export default function Registration({ kind, selected, events, onDismiss, email 
                   {error}
                 </p>
               )}
-              <button disabled={busy} className="wide button button-green">
+              <button disabled={busy || looking} className="wide button button-green">
                 {busy ? 'Submitting…' : cta} <ArrowRight size={18} />
               </button>
             </form>
