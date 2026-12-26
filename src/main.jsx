@@ -5,6 +5,7 @@ import './styles/base.css'
 import './styles/stage.css'
 import './styles/sections.css'
 import './styles/gallery.css'
+import './styles/portal.css'
 
 createRoot(document.getElementById('root')).render(
   <StrictMode><App /></StrictMode>,

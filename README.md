@@ -1,29 +1,35 @@
 # TAGS St. Louis
 
-A standalone React 19 and Vite 6 site for the Telangana Association of Greater St. Louis. This folder contains its own source, dependency lockfile, artwork, photos and generated web assets. It can be moved into an empty repository without the older site.
+A React 19 and Vite 6 site with a Cloudflare Worker and D1 database for the Telangana Association of Greater St. Louis. This folder contains its own source, dependency lockfile, artwork, photos and generated web assets. It can be moved into an empty repository without the older site.
 
 ## Run locally
 
-Use Node.js 22.12 or newer and npm. Run these commands **inside `TAGS-ORG`**, where this README and package.json live.
+Use Node 24 inside `TAGS-ORG`. Start a fresh local checkout with the following commands.
 
 ```sh
 npm ci
+npm run db:local
+npm run admin -- --local create admin@example.org
 npm run dev
 ```
 
-Open the local URL printed by Vite. No accounts, credentials, environment variables, backend or database are required.
+Open the URL Wrangler prints. Use **Admin login** in the footer or open `/#admin`. The admin command prints the path of a private file containing a generated key. Keep this key in a password manager and remove the file after importing it. Local and remote databases have independent keys. Never commit either key.
+
+`npm run dev` applies outstanding local migrations, builds the frontend and serves both the website and API through Wrangler. For live React edits, also run `npm run dev:ui` in a second terminal. It proxies API calls to the Worker on port 8787. Use localhost or 127.0.0.1 for secure cookies. Production uses HTTPS.
+
+See the [database and API guide](database/README.md) for endpoint behavior, admin management and remote migrations.
 
 | Command | Purpose |
 | --- | --- |
-| `npm test` | Check event dates, contact links, photo references, source sizes, and generated files. |
+| `npm test` | Test the site, API, authorization and database rules on an in-memory database. |
 | `npm run images` | Regenerate the local responsive images and media manifest after changing source files. |
 | `npm run build` | Produce the static website in `dist/`. |
-| `npm run preview` | Serve the most recent production build locally. |
+| `npm run preview` | Preview static assets only. Use npm run dev for the full application. |
 
 ## Before publication
 
 - **Team.** Confirm the names of the 13 founding trustees, the six Executive Committee roles and permission to publish headshots.
-- **Membership.** The prior site listed a $50 annual family rate and left life membership pricing pending. Rates and benefits are deliberately absent from this design. Confirm availability, dues, eligibility and benefits before adding them. The membership, volunteer, sponsorship and event links open email drafts. No registration, payment or message submission takes place on this site.
+- **Membership.** The prior site listed a $50 annual family rate and left life membership pricing pending. Rates and benefits are deliberately absent from this design. Confirm availability, dues, eligibility and benefits before adding them. Forms save registrations, RSVPs, volunteer selections and pledges. Follow-up is manual. No payment processor or email delivery service is connected.
 - **Events.** No upcoming date was confirmed during review. Keep the list empty until TAGS approves an announcement. A festival’s usual season or statehood anniversary is not a local event booking.
 - **Contact and public links.** The [existing site](https://tagsstl.org/) listed `tags.stl@gmail.com` in both its contact area and footer. Confirm that someone still monitors the inbox. The social destinations on the existing site also appeared on the [Telugu Association of Saint Louis website](https://stltelugu.org/). Add profiles only after confirming they belong to TAGS.
 - **Images.** Verify permission to use the crest and the two supplied community photos, including any needed participant consent. Check the third-party credits and usage terms below. Review Telugu spelling and caption context with a TAGS representative.
@@ -31,15 +37,15 @@ Open the local URL printed by Vite. No accounts, credentials, environment variab
 
 ## Edit content
 
-All visitor content comes from local modules under [src/content](src/content). Changes to text, photo order and confirmed events do not require image regeneration.
+Admins publish events and officer assignments from the dashboard. Other site content comes from [src/content](src/content).
 
 | What to change | Where and how |
 | --- | --- |
 | Organization, contact and social links | [organization.js](src/content/organization.js) holds the identity, welcome text, email, location and `socials`. Add verified entries as `{ name, url }`. Also update the no-script email and metadata in [index.html](index.html). |
-| Team | Edit `committee` and `trustees` in [organization.js](src/content/organization.js). Each person has a unique ID, a name and, for an officer, a role. The Founding Trustees section lists Executive Committee members first, followed by the other trustees. Enter officers only in `committee` so each appears once in the trustee list. Committee cards use role icons. Use `name: null` only for a confirmed open position. An empty group is hidden. If both groups are empty, the section offers an email link. |
+| Team | Use Admin → Trustee roles to update the Executive Committee. The 13 trustee names and portrait IDs live in [organization.js](src/content/organization.js). Preserve stable IDs and migrate the office table before changing the set of offices. |
 | Profile photos | Save a web-ready headshot in [src/portraits](src/portraits/) using the person’s ID as the filename. See the [portrait guide](src/portraits/README.md) for all 13 filenames. No edits to the layout or gallery are needed. |
 | Membership | Set the description, email subject, optional approved `rate` text and `benefits` list in [organization.js](src/content/organization.js). Keep `rate: null` and `benefits: []` to hide them. |
-| Events | Add approved records to [events.js](src/content/events.js). Each needs a unique `id`, a `title` and a valid `date` in `YYYY-MM-DD` format. Optional `time`, `venue` and `details` are public text. Include the time zone in the time label. Only dates on or after today in America/Chicago are listed, earliest first. |
+| Events | Use Admin → Events. Save as a draft or publish to open the forms. Dates use St. Louis time. An event stays open until the end of its date. Removing a group hides it from new signups and retains previous volunteers. |
 | Festivals, Telugu labels and culture | [traditions.js](src/content/traditions.js) pairs each story with a photo ID. Keep the `legacyId` values for old festival bookmarks. |
 | Carousel, gallery and attribution | [photos.js](src/content/photos.js) defines the photos and the two ordered lists `slides` and `gallery`. Reorder IDs, or remove an ID from one list without changing the other. Gallery filters follow the categories in gallery order. |
 | Links, icons and appearance | The main links are in [Header.jsx](src/components/Header.jsx). Components use named Lucide icons. Replace a decorative icon with an SVG under `public/` using an empty alt attribute. Patterns live in [public/patterns](public/patterns). Color variables and font declarations are in [base.css](src/styles/base.css). |
@@ -73,14 +79,8 @@ Store `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in [Actions repository 
 
 For manual deployment, use Node 24 and run `npm ci` from the project root. Sign in with `npx wrangler login` using the Cloudflare account that manages telanganastl.org. Run `npm run deploy` to test, build and publish the site. To check a build locally without publishing, run `npm run build && npx wrangler deploy --dry-run`.
 
-[wrangler.jsonc](wrangler.jsonc) serves only `dist/` on [telanganastl.org](https://telanganastl.org/) and [www.telanganastl.org](https://www.telanganastl.org/). Cloudflare manages DNS and HTTPS for both custom domains. The site uses the root domain for search and sharing. After deployment check the homepage, gallery, team and [sharing image](https://telanganastl.org/media/tags-social.jpg).
+[wrangler.jsonc](wrangler.jsonc) serves static assets from `dist/` and handles API requests on [telanganastl.org](https://telanganastl.org/) and [www.telanganastl.org](https://www.telanganastl.org/). Cloudflare manages DNS and HTTPS for both custom domains. The site uses the root domain for search and sharing. After deployment check the homepage, gallery, team and [sharing image](https://telanganastl.org/media/tags-social.jpg).
 
-## Future API
+## Worker and D1 deployment
 
-[getSiteContent()](src/content/index.js) assembles the local records and resolves photo references before [App.jsx](src/App.jsx) renders. An API adapter can return the same object with `organization`, `committee`, `trustees`, `membership`, `events`, `festivals`, `culture`, `slides`, `gallery` and `images`. A team member’s optional `photo` URL takes precedence over the local portrait for their ID. Gallery and festival photos carry alt text, credits, `width`, `height`, `src` and `srcSet`. If the adapter becomes asynchronous, load and validate that response at the app boundary and add pending and error states. Keep credentials, private records, payment processing and any database connection on a server.
-
-## Browser checks
-
-With `npm run dev` running, open `/tests/accessibility.html` on the local server for a development-only axe scan. Reload it at a phone width to include the open navigation. This test page is excluded from production. Automated checks cannot establish full accessibility, particularly contrast over photos.
-
-For a release review, use `npm run preview`. Verify the skip link, menu, in-page navigation, all five email destinations, the empty or populated event state, the culture accordion and the credits. Test the carousel with arrows, indicators, swipe and optional playback. It starts paused and pauses again when you navigate manually or leave it. Test every gallery filter, navigate inside the viewer, and press Escape to check that focus returns. Check small screens, 200% zoom, reduced motion, font fallbacks and photo captions over light areas.
+The same Worker serves the static site and `/api/*`. The D1 binding in `wrangler.jsonc` points to `tags-org`. The site deploys from `main` only. Before merging database changes, review and apply backward-compatible migrations with `npm run db:remote`. The deployment workflow does not run schema migrations. Confirm an administrator has been provisioned before publishing. No real registrations or credentials belong in the repository.

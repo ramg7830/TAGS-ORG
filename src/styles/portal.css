@@ -1,0 +1,326 @@
+.involvement button {
+  width: 100%;
+  text-align: left;
+}
+.event-actions,
+.record-actions,
+.panel-head,
+.record,
+.admin-top .wrap,
+.admin-main nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.event-actions {
+  margin-top: 18px;
+}
+.events .event-actions .button {
+  margin: 0;
+  padding: 0.65rem 1.15rem;
+}
+.event-content,
+.record > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.registration,
+.admin-page {
+  --shadow: 0 14px 42px #5b2e1310;
+  overflow-wrap: anywhere;
+}
+.registration {
+  width: min(630px, 94vw);
+  border-top: 5px solid var(--gold);
+}
+.registration .dialog-body {
+  padding: clamp(22px, 5vw, 38px);
+}
+.registration .close {
+  color: var(--wine);
+  background: var(--cream);
+  border: 1px solid var(--line);
+}
+.form-kicker {
+  color: var(--forest);
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 0.74rem;
+}
+.registration h2 {
+  margin: 8px 28px 0 0;
+  font-size: clamp(1.9rem, 5vw, 2.5rem);
+}
+.receipt,
+.empty-form {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+  margin-top: 24px;
+}
+.receipt svg,
+.empty-form svg,
+.sign-in svg {
+  color: var(--forest);
+}
+.tags-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 18px;
+  margin-top: 22px;
+}
+.tags-form .wide {
+  grid-column: 1/-1;
+}
+.tags-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  color: var(--ink);
+  font-weight: 650;
+  font-size: 0.92rem;
+}
+.tags-form input,
+.tags-form textarea,
+.tags-form select,
+.admin-page select {
+  font:
+    400 1rem/1.4 'DM Sans',
+    sans-serif;
+  color: var(--ink);
+  padding: 10px 12px;
+  min-height: 46px;
+  max-width: 100%;
+  min-width: 0;
+  background: white;
+  border: 1px solid #ac9986;
+  border-radius: 6px;
+}
+.tags-form textarea {
+  resize: vertical;
+}
+.tags-form .tick {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  min-height: 36px;
+}
+.tick input {
+  accent-color: var(--forest);
+  width: 19px;
+  height: 19px;
+  min-height: 0;
+  flex: none;
+  margin: 0;
+}
+.tags-form p {
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+.tags-form :disabled,
+.admin-page :disabled {
+  cursor: wait;
+  opacity: 0.62;
+}
+.problem,
+.notice {
+  padding: 12px 16px;
+  border-radius: 6px;
+  color: var(--wine);
+  background: #ffebe7;
+  font-weight: 600;
+}
+.notice {
+  color: var(--forest);
+  background: #e4f3e8;
+}
+.admin-page {
+  min-height: 100dvh;
+  background: var(--cream);
+}
+.admin-top {
+  color: white;
+  background: var(--wine);
+  border-bottom: 3px solid var(--gold);
+}
+.admin-top .wrap {
+  padding-block: 14px;
+  gap: 22px;
+}
+.admin-top .brand {
+  margin-right: auto;
+  max-width: 290px;
+}
+.admin-top .brand img {
+  width: 54px;
+}
+.admin-top .brand strong {
+  font-size: 2rem;
+}
+.admin-top :is(button, a:not(.brand)) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 620;
+  min-height: 44px;
+}
+.admin-top :focus-visible {
+  outline-color: white;
+}
+.admin-main {
+  padding: clamp(30px, 5vw, 64px) 0 72px;
+  max-width: 980px;
+}
+.admin-main h1 {
+  font-size: clamp(2.25rem, 5vw, 3.1rem);
+}
+.admin-main h2 {
+  font-size: clamp(1.8rem, 4vw, 2.15rem);
+}
+.admin-main h3 {
+  font-size: 1.5rem;
+}
+.admin-main nav {
+  margin: 24px 0 0;
+  gap: 8px;
+}
+.admin-main nav button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 650;
+  padding: 10px 16px;
+  border-radius: 7px;
+  color: var(--forest);
+}
+.admin-main nav button[aria-pressed='true'] {
+  background: var(--forest);
+  color: white;
+}
+.admin-main nav button:hover:not([aria-pressed='true']) {
+  background: #e4ebdf;
+}
+.admin-main :is(.problem, .notice) {
+  margin-top: 16px;
+}
+.admin-panel,
+.sign-in {
+  background: var(--paper);
+  padding: clamp(20px, 4vw, 38px);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  border-radius: 12px;
+  margin-top: 24px;
+}
+.login-main {
+  max-width: 480px;
+}
+.sign-in {
+  border-top: 5px solid var(--gold);
+}
+.sign-in h1 {
+  margin: 18px 0 12px;
+  font-size: 2.45rem;
+}
+.admin-panel > p,
+.roster-picker {
+  margin-top: 12px;
+}
+.panel-head,
+.record {
+  justify-content: space-between;
+}
+.secondary {
+  border: 1px solid var(--line);
+  color: var(--wine);
+}
+.secondary:hover {
+  background: var(--cream);
+}
+.record {
+  padding: 21px 0;
+  border-top: 1px solid var(--line);
+}
+.record:first-of-type {
+  margin-top: 22px;
+}
+.record:last-child {
+  padding-bottom: 0;
+}
+.record a {
+  color: var(--forest);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.record strong {
+  font-size: 1.1rem;
+}
+.record h3 {
+  margin: 6px 0;
+}
+.record p {
+  white-space: pre-line;
+}
+.roster {
+  margin-top: 32px;
+}
+.roster > p,
+.quiet {
+  padding: 20px 0 0;
+  font-style: italic;
+}
+@media (max-width: 640px) {
+  .tags-form {
+    grid-template-columns: 1fr;
+    gap: 13px;
+  }
+  .admin-main nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .admin-main nav button {
+    padding-inline: 10px;
+    font-size: 0.9rem;
+  }
+  .admin-top .brand-name > span {
+    display: none;
+  }
+  .admin-top .brand img {
+    width: 40px;
+  }
+  .admin-top .brand strong {
+    font-size: 1.4rem;
+  }
+  .admin-top .wrap {
+    gap: 10px;
+    font-size: 0.85rem;
+  }
+  .admin-top .wrap :is(a:not(.brand), button) svg {
+    display: none;
+  }
+  .event-actions {
+    gap: 8px;
+  }
+  .event-actions .button {
+    flex: auto;
+  }
+  .registration .form-kicker {
+    margin-right: 40px;
+  }
+}
+
+.event-choice {
+  color: var(--forest);
+  padding-left: 12px;
+  border-left: 3px solid var(--gold);
+}
+@media (max-width: 380px) {
+  .admin-main nav button {
+    padding-inline: 7px;
+    gap: 6px;
+  }
+}

@@ -1,6 +1,6 @@
 # TAGS database design
 
-[Schema](schema.sql) · [Example records and reports](example.sql)
+[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Example records and reports](example.sql)
 
 Use one profile per person and one event per dated celebration. For example, a person can volunteer for two Bathukamma groups, give twice, and RSVP for four people. That adds **one volunteer, four attendees, and the sum of both gifts** to the event report.
 
@@ -11,7 +11,11 @@ A profile may have an address and at most one login account. A failed login can 
 ```mermaid
 erDiagram
     addresses |o--o{ users : houses
-    users ||--o| user_accounts : registers
+    users ||--o| user_accounts : administers
+    user_accounts |o--o{ memberships : reviews
+    user_accounts |o--o{ trustee_offices : assigns
+    users ||--o{ contribution_pledges : pledges
+    events |o--o{ contribution_pledges : supports
     user_accounts ||--o{ auth_tokens : requests
     user_accounts |o--o{ login_failures : records
     user_accounts ||--o{ login_sessions : starts
@@ -41,52 +45,58 @@ erDiagram
 | Volunteers | `volunteers` stores user, group and comments. | A person can join several groups, once each. `volunteer_roster` adds contact details, event ID, year and group name. |
 | Event volunteer groups | `event_volunteer_groups` stores event ID and group name. | Add Cooking, Park decoration or Food pickup per event. The group always identifies its event. |
 | Contributions | `contributions` records each gift with user, event, amount, receipt date and comments. | `contribution_report` adds contact details and event year. Use `received_on` for the year funds arrived. |
-| Event RSVP | `event_rsvps` stores event, user, bringing Bathukamma, attendee count and comments. | Update one RSVP per user per event. `rsvp_roster` adds contact details and year. |
+| Event RSVP | `event_rsvps` stores event, user, bringing Bathukamma, attendee count and comments. | Store one RSVP per user per event. `rsvp_roster` adds contact details and year. |
 
 ## Registration, authentication and session history
 
 | Table | Purpose |
 | --- | --- |
-| `user_accounts` | One optional email and password login per profile. Stores a unique sign-in email, registration and verification times, a password hash and an optional disablement time. |
-| `auth_tokens` | One-time email verification and password reset links. Records the token digest, purpose, issue time, deadline and consumption or revocation time. |
+| `user_accounts` | One optional administrator credential per profile. Stores a unique sign-in email, registration and verification times, a generated key digest in the legacy password_hash field and an optional disablement time. |
+| `auth_tokens` | Reserved for a future email-based flow. The current API never issues these links. Records the token digest, purpose, issue time, deadline and consumption or revocation time. |
 | `login_failures` | Failed attempt time, internal reason, optional user agent and account ID when known. |
 | `login_sessions` | One row per successful sign-in, including the token digest, login time, last activity, idle timeout, absolute expiry, user agent and logout or revocation details. |
 
 Authentication timestamps are UTC Unix seconds. Use `datetime(started_at, 'unixepoch')` for display. The `login_history` view combines successes and failures. The `session_history` view reports each session's status and finish time, including automatic expiry. Neither view returns token digests or password hashes.
 
-### Server responsibilities
+### Administrator access
 
-1. **Register.** Validate and normalize the sign-in email before insertion. SQLite NOCASE handles ASCII case differences. Create a new profile or verify the right to claim an existing one independently. Shared contact email alone cannot prove ownership. Registration grants no roles.
-2. **Verify or reset.** Generate a random single-use link and store its 32-byte SHA-256 digest. Consume the link with the query below inside a transaction. Require exactly one returned user ID. Check that this account is enabled and in the expected verification state, then set its password hash and, for registration, verification time. Roll back if either step fails. Use an established Argon2id library to create and verify salted password hashes. [OWASP password storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) · [OWASP reset links](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
-3. **Sign in.** Rate-limit attempts, verify the password and check account status on the server. Record unsuccessful attempts with a generic response to the client. On success generate a fresh random session token and insert its digest. Deliver the original token in a Secure, HttpOnly, SameSite cookie over HTTPS. [OWASP authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) · [OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
-4. **Check each request.** Use the second query below to refresh only a valid session. Require a returned row, then check roles for the requested action. Use the returned user ID to scope personal history. Keep failure details internal and set a retention policy for history and user agents.
-5. **End access.** On logout set `ended_at = unixepoch()` and `end_reason = 'logout'` for the authenticated session and clear the cookie. Use `revoked` for an administrative sign-out. Changing the password, disabling an account or changing its email ends active sessions and revokes outstanding links. An email change requires clearing the password and verification timestamp in the same update and verifying the new address.
+The operator checks the identity of each administrator before provisioning. The email is the login identifier. No self-registration or automatic email verification is enabled. Public forms cannot grant a role or change a profile. The `Admin` role is independent of committee office and membership approval.
 
-```sql
--- Bind the expected purpose from the server endpoint and the digest as a BLOB.
-UPDATE auth_tokens SET consumed_at = unixepoch()
-WHERE token_hash = :digest AND purpose = :expected_purpose
-  AND consumed_at IS NULL AND revoked_at IS NULL
-  AND issued_at <= unixepoch() AND expires_at > unixepoch()
-RETURNING user_id;
+From the project root, select `--local` for a development account or `--remote` for the Cloudflare database. Use the intended admin address in place of the example. Run only the command for the action you intend.
+
+```sh
+npm run admin -- --local create admin@example.org
+npm run admin -- --local rotate admin@example.org
+npm run admin -- --local disable admin@example.org
 ```
 
-```sql
--- Bind the digest of the presented session cookie.
-UPDATE login_sessions SET last_seen_at = unixepoch()
-WHERE token_hash = :digest AND ended_at IS NULL
-  AND min(expires_at, last_seen_at + idle_timeout_seconds) > unixepoch()
-  AND user_id IN (SELECT user_id FROM user_accounts
-                  WHERE verified_at IS NOT NULL AND disabled_at IS NULL)
-RETURNING id, user_id;
-```
+Create and rotate save a new 256-bit random key to a mode 0600 file under `~/.config/tags-org/`. Import it into a password manager and remove the file. A rotation re-enables a disabled admin. Never use a human-chosen password with this verifier. The database stores SHA-256 digests of random keys and random session tokens. Key rotation, account disablement, and removal of the Admin role revoke active sessions. Session cookies use Secure, HttpOnly and SameSite=Strict. Sessions expire after 30 minutes of inactivity or eight hours total.
+
+Use the [Worker entry point](../worker/index.js) for route definitions. Only the public catalog returns anonymous data. Send JSON writes from the same origin with `X-TAGS-Request: 1`. The request body limit is 16 KiB. The rate limit bindings allow 8 login attempts and 30 public submissions per minute per client IP per Cloudflare location. These limits are best effort. Watch for shared networks at events. Review retention of contact details and login history with TAGS before collecting real submissions.
+
+| Route | Purpose |
+| --- | --- |
+| GET /api/community | Published events from today onward, open groups and current public offices |
+| POST /api/memberships | Pending application for Family Annual or Life. Approval assigns Member. Unset dues remain unpaid. |
+| POST /api/rsvps | First RSVP per matching contact and open event, including 1–100 guests and an optional Bathukamma answer |
+| POST /api/volunteers | One signup per matching contact and open group |
+| POST /api/pledges | Event or general pledge in USD. The request UUID prevents duplicate retries. Pledges are separate from funds received. |
+| POST /api/login | Email and generated sign-in key for an enabled admin |
+| POST /api/admin/logout | End the current session and clear its cookie |
+| GET /api/admin/dashboard | At most 200 recent applications with pending first, all events including drafts, and current office assignments |
+| PATCH /api/admin/memberships/:id | Decide a pending application once. Record the reviewer and time. |
+| POST /api/admin/events · PUT /api/admin/events/:id | Create or edit an event with its groups. Edits require the current revision. |
+| GET /api/admin/roster/:id | Private RSVP, volunteer and pledge lists. Use `general` for pledges without an event. |
+| PUT /api/admin/offices | Save all six roles in one transaction using the current revision. One office per trustee, with vacancies allowed. |
+
+The public forms match guest records by a normalized combination of first name, last name, phone and email. Unverified submissions cannot update existing entries. Repeating an RSVP, volunteer assignment or membership application keeps the original. Contact changes can create separate records, so administrators should verify applications before approval. A submitted pledge is a commitment only. No card collection, automatic receipts, expenses or export functionality is included.
 
 ## Business rules to confirm
 
 - **Participation** — A guest can have a profile without a login or membership. People may share phone numbers and email addresses. Reuse a confirmed user ID for repeat visits. Reports show current contact details, so an edit applies to past rosters too.
 - **Membership coverage** — Family Annual covers one calendar year under a primary contact. Life Member starts in the recorded year and continues indefinitely. The design tracks the purchaser only. A separate list of covered relatives would require another link table. A person may upgrade to Life during an annual term. Count distinct users when reporting active holders.
 - **Money** — Store USD in whole cents, so $50 is `5000`. Set the fee on each membership to preserve historical pricing. Use a unique receipt number for offline payments. A settled payment counts toward dues. Pending, failed and fully refunded transactions count as zero. For a partial refund, the model would need an additional refund amount or refund record.
-- **Membership state** — A balance is paid once settled funds cover the fee, including a zero fee. Active means approved, paid and within the covered year or lifetime term. A cancellation ends coverage independently of payment status. Each user can have one uncancelled annual membership per year and one uncancelled lifetime membership.
+- **Membership state** — An unspecified fee remains unpaid. A balance is paid once settled funds cover a specified fee, including an explicit zero fee. Active means approved, paid and within the covered year or lifetime term. A cancellation ends coverage independently of payment status. Each user can have one uncancelled annual membership per year and one uncancelled lifetime membership.
 - **RSVP** — The count includes the respondent. Zero means declined. Bringing Bathukamma is 1 for yes, 0 for no and NULL for unanswered or inapplicable. A declined RSVP cannot answer yes.
 - **Dates** — Use YYYY-MM-DD local event dates. SQLite's current date defaults to UTC for age, membership year and receipt date. Pass an explicit receipt date and calculate today's date in the API for St. Louis reporting at midnight or year-end.
 
@@ -100,19 +110,14 @@ sqlite3 -bail -header -column :memory: ".read database/schema.sql" ".read databa
 
 The example returns an active membership, two volunteer assignments and one event total with four attendees, one party bringing Bathukamma, one distinct volunteer and 4,000 cents contributed. It also shows registration, a failed login, a phone logout and a laptop session that remains active. The example uses dummy digests and a placeholder password hash.
 
-If you already initialized the **original TAGS schema** at the path below, back it up and apply just the authentication section once. Skip this step for a fresh database.
+## D1 setup and updates
+
+The development database lives under the ignored `.wrangler/` directory. The Cloudflare database uses the same ordered SQL files in [migrations](migrations). Apply a migration once per database. Keep previously applied migrations stable and add numbered SQL files for subsequent changes.
 
 ```sh
-{ echo 'PRAGMA foreign_keys = ON; BEGIN;'
-  sed -n '/^-- BEGIN authentication$/,/^-- END authentication$/p' database/schema.sql
-  echo 'COMMIT;'
-} | sqlite3 -bail "$HOME/tags.sqlite"
+npm run db:local
+npx wrangler d1 migrations list DB --remote
+npm run db:remote
 ```
 
-To initialize a new empty local database outside the website directory, run the following command once.
-
-```sh
-sqlite3 -bail "$HOME/tags.sqlite" < database/schema.sql
-```
-
-The React site remains static. For live use, connect from a server-side API, enable `PRAGMA foreign_keys = ON` on every connection, validate submitted dates and contact details, and restrict role changes, payments and personal data to authorized users. The views are reporting conveniences and provide no access control.
+The last two commands use the Cloudflare account and require D1 access. Verify the target database before applying remote changes. Never run the example fixture against live data. The standalone SQLite example uses the base schema via the compatibility link `database/schema.sql`. To exercise the full application, use the D1 commands above and follow the [project instructions](../README.md).

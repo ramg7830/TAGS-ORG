@@ -41,7 +41,7 @@ export function initials(name) {
 // Only approved rates and benefits belong in these fields.
 export const membership = {
   title: 'Membership',
-  description: 'Ask us about annual family membership or life membership. We’ll share the current dues, what’s included and how to join.',
+  description: 'Join TAGS for a year as a family or become a life member. Our team will review your application and contact you about dues.',
   rate: null,
   benefits: [],
   subject: 'TAGS membership inquiry',

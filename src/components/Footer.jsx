@@ -51,6 +51,7 @@ export default function Footer({ organization, onCredits }) {
         </div>
         <div className="footer-base">
           <small>© {new Date().getFullYear()} {organization.name}</small>
+          <a href="#admin">Admin login</a>
           <button onClick={onCredits} aria-haspopup="dialog">Photo credits</button>
           <a href="#home">Back to top <ArrowUp size={16} aria-hidden="true" /></a>
         </div>

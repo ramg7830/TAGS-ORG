@@ -41,7 +41,7 @@ function TeamGroup({ title, people, officers = false }) {
       <h3 className="team-group-title">{title}</h3>
       <ul className={officers ? 'officers' : 'trustees'} role="list">
         {people.map(person => (
-          <li key={person.id}>
+          <li key={officers ? person.role : person.id}>
             {officers ? (
               <>
                 <span className="role-icon" aria-hidden="true">

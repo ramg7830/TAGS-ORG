@@ -1,0 +1,282 @@
+import { field, emailOf, query, requireThat, numberOf, digest, hex } from './common.js'
+import { stLouisDate, isEventDate } from '../src/content/events.js'
+import { committee, trustees } from '../src/content/organization.js'
+
+export async function catalog(db, admin = false) {
+  const where = admin ? '' : 'WHERE e.published=1 AND e.event_date>=?'
+  const [events, offices] = await db.batch([
+    query(
+      db,
+      `SELECT e.id,t.name AS title,e.event_date AS date,e.event_time AS time,
+      e.venue,e.details,e.asks_bathukamma AS bathukamma,e.published
+      ${admin ? ',e.revision' : ''},
+      (SELECT json_group_array(json_object('id',id,'name',name))
+       FROM event_volunteer_groups WHERE event_id=e.id AND is_open=1) AS groups
+      FROM events e JOIN event_types t ON t.id=e.event_type_id ${where}
+      ORDER BY e.event_date,e.id`,
+      ...(admin ? [] : [stLouisDate()]),
+    ),
+    query(db, 'SELECT title,trustee_id,revision FROM trustee_offices ORDER BY rowid'),
+  ])
+  return {
+    events: events.results.map((e) => ({ ...e, groups: JSON.parse(e.groups) })),
+    committee: offices.results.map((row) => ({
+      id: row.trustee_id,
+      role: row.title,
+      name: trustees.find((t) => t.id === row.trustee_id)?.name || '',
+    })),
+    ...(admin && { revision: offices.results[0].revision }),
+  }
+}
+
+export async function saveOffices(db, body, adminId) {
+  const { assignments, revision } = body
+  requireThat(Array.isArray(assignments) && assignments.length === committee.length)
+  const filled = assignments.filter((id) => id !== null)
+  requireThat(
+    filled.every((id) => trustees.some((t) => t.id === id)),
+    'Choose a trustee from the list.',
+  )
+  requireThat(new Set(filled).size === filled.length, 'Assign each trustee to only one office.')
+  // Clear and reassign as one transaction, allowing direct role swaps.
+  const result = await db.batch([
+    query(db, 'UPDATE trustee_offices SET trustee_id=NULL WHERE revision=?', numberOf(revision)),
+    ...committee.map(({ role }, i) =>
+      query(
+        db,
+        `UPDATE trustee_offices SET
+      trustee_id=?, revision=revision+1,updated_by=? WHERE title=? AND revision=?`,
+        assignments[i],
+        adminId,
+        role,
+        revision,
+      ),
+    ),
+  ])
+  requireThat(result[0].meta.changes, 'Offices changed elsewhere. Refresh and try again.', 409)
+}
+
+export async function saveEvent(db, body, id) {
+  const title = field(body.title, 'event name', 100)
+  requireThat(
+    typeof body.published === 'boolean' && typeof body.bathukamma === 'boolean',
+    'Check event options.',
+  )
+  if (id)
+    requireThat(
+      typeof body.revision === 'string' && body.revision.length === 36,
+      'Reload the event before editing.',
+    )
+  requireThat(isEventDate(body.date), 'Choose a valid event date.')
+  const time = field(body.time, 'time', 5, false)
+  requireThat(!time || /^([01]\d|2[0-3]):[0-5]\d$/.test(time), 'Enter a valid start time.')
+  const venue = field(body.venue, 'location', 200, false)
+  const details = field(body.details, 'description', 1500, false)
+  const groups = field(body.groups, 'groups', 600, false)
+    .split(',')
+    .map((g) => g.trim())
+    .filter(Boolean)
+  requireThat(
+    groups.length <= 12 &&
+      groups.every((g) => g.length <= 50) &&
+      new Set(groups.map((g) => g.toLowerCase())).size === groups.length,
+    'Use up to 12 different groups, each 50 characters or less.',
+  )
+  const rev = crypto.randomUUID()
+  const params = [
+    title,
+    body.date,
+    time,
+    venue,
+    details,
+    Number(body.published === true),
+    Number(body.bathukamma === true),
+    rev,
+  ]
+  const type = '(SELECT id FROM event_types WHERE name=?)'
+  const result = await db.batch([
+    query(db, 'INSERT OR IGNORE INTO event_types(name) VALUES (?)', title),
+    id
+      ? query(
+          db,
+          `UPDATE events SET event_type_id=${type},event_date=?,event_time=?,venue=?,
+        details=?,published=?,asks_bathukamma=?,revision=? WHERE id=? AND revision IS ? RETURNING id`,
+          ...params,
+          id,
+          body.revision ?? null,
+        )
+      : query(
+          db,
+          `INSERT INTO events(event_type_id,event_date,event_time,venue,details,published,
+        asks_bathukamma,revision) VALUES (${type},?,?,?,?,?,?,?) RETURNING id`,
+          ...params,
+        ),
+    query(
+      db,
+      `UPDATE event_volunteer_groups SET is_open=0 WHERE event_id=
+      (SELECT id FROM events WHERE revision=?)`,
+      rev,
+    ),
+    ...groups.map((g) =>
+      query(
+        db,
+        `INSERT INTO event_volunteer_groups(event_id,name)
+      SELECT id,? FROM events WHERE revision=? ON CONFLICT(event_id,name)
+      DO UPDATE SET is_open=1,name=excluded.name`,
+        g,
+        rev,
+      ),
+    ),
+  ])
+  requireThat(result[1].results.length, 'Event changed elsewhere. Refresh and try again.', 409)
+  return result[1].results[0]
+}
+
+export async function membershipList(db) {
+  return (
+    await query(
+      db,
+      `SELECT m.id, m.membership_type AS plan, m.membership_year AS year,
+      m.status, m.comments, u.first_name AS firstName,u.last_name AS lastName,u.email,u.phone
+    FROM memberships m JOIN users u ON m.user_id=u.id
+    ORDER BY m.status='pending' DESC, m.id DESC LIMIT 200`,
+    ).all()
+  ).results
+}
+
+export async function review(db, id, status, adminId) {
+  requireThat(['approved', 'cancelled'].includes(status), 'Invalid decision.')
+  const changed = await query(
+    db,
+    `UPDATE memberships SET status=?,reviewed_by=?,reviewed_at=unixepoch()
+    WHERE id=? AND status='pending' RETURNING id`,
+    status,
+    adminId,
+    id,
+  ).first()
+  requireThat(changed, 'This application is no longer pending. Refresh the list.', 409)
+}
+
+export async function roster(db, id) {
+  const results = await db.batch([
+    query(
+      db,
+      `SELECT first_name,last_name,email,phone,comments,attendee_count,bringing_bathukamma
+      FROM rsvp_roster WHERE event_id=? ORDER BY last_name,first_name`,
+      id,
+    ),
+    query(
+      db,
+      `SELECT first_name,last_name,email,phone,comments,group_name
+      FROM volunteer_roster WHERE event_id=? ORDER BY group_name,last_name`,
+      id,
+    ),
+    query(
+      db,
+      `SELECT first_name,last_name,email,phone,comments,amount_cents
+      FROM contribution_pledges p JOIN users u ON p.user_id=u.id
+      WHERE p.event_id IS ? ORDER BY p.id DESC`,
+      id,
+    ),
+  ])
+  return { rsvps: results[0].results, volunteers: results[1].results, pledges: results[2].results }
+}
+
+// All unauthenticated submissions are insert-only. Matching contact information
+// cannot be used to read, change, or claim a record, even for an administrator.
+export async function submit(db, kind, body) {
+  const first = field(body.firstName, 'first name', 60)
+  const last = field(body.lastName, 'last name', 60)
+  const email = emailOf(body.email)
+  const phone = field(body.phone, 'phone', 25).replace(/[\s().+-]/g, '')
+  requireThat(/^\d{7,15}$/.test(phone), 'Enter a valid phone number with an area code.')
+  const comments = field(body.comments, 'comments', 600, false)
+  const key = hex(await digest(JSON.stringify([first.toLowerCase(), last.toLowerCase(), email, phone])))
+  const person = '(SELECT id FROM users WHERE guest_key=?)'
+  const today = stLouisDate()
+  const eventId =
+    kind === 'memberships' || (kind === 'pledges' && !body.eventId) ? null : numberOf(body.eventId)
+  const valid = 'SELECT id FROM events WHERE id=? AND published=1 AND event_date>=?'
+  // The NOT NULL foreign keys also guard against events closing during a write.
+  if (eventId)
+    requireThat(await query(db, valid, eventId, today).first(), 'This event is no longer open.', 409)
+  let insert
+  if (kind === 'memberships') {
+    requireThat(['family_annual', 'life'].includes(body.plan), 'Choose a membership plan.')
+    insert = query(
+      db,
+      `INSERT INTO memberships(user_id,membership_type,membership_year,comments,submitted_at)
+      VALUES (${person},?,?,?,unixepoch()) ON CONFLICT DO NOTHING`,
+      key,
+      body.plan,
+      Number(today.slice(0, 4)),
+      comments,
+    )
+  } else if (kind === 'pledges') {
+    const amount = field(body.amount, 'pledge amount', 10)
+    requireThat(
+      /^\d{1,7}(\.\d{1,2})?$/.test(amount) && Number(amount) > 0,
+      'Enter a positive USD amount to the cent.',
+    )
+    requireThat(typeof body.requestId === 'string' && /^[\da-f-]{36}$/.test(body.requestId))
+    insert = query(
+      db,
+      `INSERT INTO contribution_pledges(user_id,event_id,amount_cents,comments,request_id)
+      SELECT ${person},?,?,?,? WHERE ? IS NULL OR EXISTS (${valid}) ON CONFLICT(request_id) DO NOTHING`,
+      key,
+      eventId,
+      Math.round(Number(amount) * 100),
+      comments,
+      body.requestId,
+      eventId,
+      eventId,
+      today,
+    )
+  } else if (kind === 'volunteers') {
+    const groupId = numberOf(body.groupId)
+    const group = `SELECT id FROM event_volunteer_groups WHERE id=? AND is_open=1 AND event_id IN (${valid})`
+    requireThat(
+      await query(db, group, groupId, eventId, today).first(),
+      'Choose an open group for this event.',
+    )
+    insert = query(
+      db,
+      `INSERT INTO volunteers(user_id,event_volunteer_group_id,comments)
+      VALUES (${person},(${group}),?) ON CONFLICT DO NOTHING`,
+      key,
+      groupId,
+      eventId,
+      today,
+      comments,
+    )
+  } else {
+    const count = numberOf(body.attendees, 100)
+    requireThat([true, false, null, undefined].includes(body.bringing))
+    insert = query(
+      db,
+      `INSERT INTO event_rsvps(user_id,event_id,attendee_count,bringing_bathukamma,comments)
+      VALUES (${person},(${valid}),?,CASE WHEN (SELECT asks_bathukamma FROM events WHERE id=?)
+      THEN ? END,?) ON CONFLICT DO NOTHING`,
+      key,
+      eventId,
+      today,
+      count,
+      eventId,
+      Number(body.bringing === true),
+      comments,
+    )
+  }
+  await db.batch([
+    query(
+      db,
+      `INSERT INTO users(first_name,last_name,email,phone,guest_key)
+      VALUES(?,?,?,?,?) ON CONFLICT(guest_key) DO NOTHING`,
+      first,
+      last,
+      email,
+      phone,
+      key,
+    ),
+    insert,
+  ])
+}

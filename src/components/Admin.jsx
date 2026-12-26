@@ -1,0 +1,480 @@
+import { useEffect, useState } from 'react'
+import {
+  ArrowLeft,
+  CalendarDays,
+  Check,
+  KeyRound,
+  LogOut,
+  Plus,
+  RefreshCw,
+  UsersRound,
+  Landmark,
+  ClipboardList,
+} from 'lucide-react'
+import { Brand } from './Header'
+import { api, plans, clockTime } from '../api'
+import { eventDateLabel, stLouisDate } from '../content/events'
+import { trustees } from '../content/organization'
+
+const tabs = [
+  ['Members', UsersRound],
+  ['Events', CalendarDays],
+  ['Signups', ClipboardList],
+  ['Trustee roles', Landmark],
+]
+
+function Login({ onLogin, busy }) {
+  return (
+    <div className="sign-in">
+      <KeyRound size={30} aria-hidden="true" />
+      <h1>Admin sign in</h1>
+      <p>For TAGS administrators only. Members and volunteers can sign up on the public site.</p>
+      <form
+        className="tags-form"
+        onSubmit={(e) => {
+          e.preventDefault()
+          onLogin(Object.fromEntries(new FormData(e.currentTarget)))
+        }}
+      >
+        <label className="wide">
+          Admin email
+          <input type="email" required name="email" autoComplete="username" />
+        </label>
+        <label className="wide">
+          Sign-in key
+          <input type="password" required name="key" autoComplete="current-password" />
+        </label>
+        <button className="button button-green wide" disabled={busy}>
+          Sign in
+        </button>
+      </form>
+    </div>
+  )
+}
+
+function Applications({ items, save, busy }) {
+  const [status, setStatus] = useState('pending')
+  const filtered = items.filter((item) => item.status === status)
+  return (
+    <>
+      <div className="panel-head">
+        <h2>Membership applications</h2>
+        <select aria-label="Filter applications" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="pending">Pending review</option>
+          <option value="approved">Approved</option>
+          <option value="cancelled">Declined</option>
+        </select>
+      </div>
+      <p>Approve a registration here. Track dues and payments separately.</p>
+      {items.length === 200 && (
+        <p>Showing up to 200 applications, pending first. Refresh after reviewing a batch.</p>
+      )}
+      {!filtered.length && <p className="quiet">No applications in this view.</p>}
+      {filtered.map((m) => (
+        <article className="record" key={m.id}>
+          <div>
+            <strong>
+              {m.firstName} {m.lastName}
+            </strong>
+            <p>
+              {plans[m.plan]} · {m.year}
+            </p>
+            <a href={'mailto:' + m.email}>{m.email}</a> · {m.phone}
+            {m.comments && <p>{m.comments}</p>}
+          </div>
+          {status === 'pending' && (
+            <div className="record-actions">
+              <button
+                className="button secondary"
+                disabled={busy}
+                onClick={() => {
+                  if (confirm('Decline this application?'))
+                    save('memberships/' + m.id, 'PATCH', { status: 'cancelled' }, 'Application declined.')
+                }}
+              >
+                Decline
+              </button>
+              <button
+                className="button button-green"
+                disabled={busy}
+                onClick={() =>
+                  save('memberships/' + m.id, 'PATCH', { status: 'approved' }, 'Application approved.')
+                }
+              >
+                <Check size={16} /> Approve
+              </button>
+            </div>
+          )}
+        </article>
+      ))}
+    </>
+  )
+}
+
+function EventEditor({ item, save, busy, close }) {
+  function submit(e) {
+    e.preventDefault()
+    const form = new FormData(e.currentTarget)
+    const body = {
+      ...Object.fromEntries(form),
+      published: form.has('published'),
+      bathukamma: form.has('bathukamma'),
+      revision: item.revision,
+    }
+    save(
+      item.id ? 'events/' + item.id : 'events',
+      item.id ? 'PUT' : 'POST',
+      body,
+      body.published ? 'Event published.' : 'Event saved as a draft.',
+      close,
+    )
+  }
+  return (
+    <>
+      <div className="panel-head">
+        <h2>{item.id ? 'Edit event' : 'New event'}</h2>
+        <button onClick={close} className="text-link" disabled={busy}>
+          Cancel
+        </button>
+      </div>
+      <form className="tags-form" onSubmit={submit}>
+        <label className="wide">
+          Event name
+          <input name="title" required defaultValue={item.title} maxLength={100} />
+        </label>
+        <label>
+          Date
+          <input name="date" type="date" required defaultValue={item.date} />
+        </label>
+        <label>
+          Start time (Central)
+          <input name="time" type="time" defaultValue={item.time} />
+        </label>
+        <label className="wide">
+          Location
+          <input name="venue" maxLength={200} defaultValue={item.venue} />
+        </label>
+        <label className="wide">
+          Event details
+          <textarea name="details" maxLength={1500} rows={3} defaultValue={item.details} />
+        </label>
+        <label className="wide">
+          Volunteer groups, separated by commas
+          <input
+            name="groups"
+            placeholder="Cooking, Park decoration, Food pickup"
+            maxLength={600}
+            defaultValue={item.groups?.map((g) => g.name).join(', ')}
+          />
+        </label>
+        <p className="wide">Leave blank to close volunteering. Removing a group keeps existing signups.</p>
+        <label className="tick wide">
+          <input name="bathukamma" type="checkbox" defaultChecked={!!item.bathukamma} />
+          Ask if guests are bringing a Bathukamma
+        </label>
+        <label className="tick wide">
+          <input name="published" type="checkbox" defaultChecked={!!item.published} />
+          Publish and accept signups through the event date
+        </label>
+        <button className="button button-green" disabled={busy}>
+          Save event
+        </button>
+      </form>
+    </>
+  )
+}
+
+function EventsPanel({ items, ...props }) {
+  const [editing, setEditing] = useState(null)
+  if (editing) return <EventEditor {...props} item={editing} close={() => setEditing(null)} />
+  return (
+    <>
+      <div className="panel-head">
+        <h2>Events</h2>
+        <button className="button button-green" onClick={() => setEditing({})}>
+          <Plus size={17} /> Add event
+        </button>
+      </div>
+      {!items.length && <p className="quiet">Add your first confirmed event or save a draft.</p>}
+      {items.map((e) => (
+        <article className="record" key={e.id}>
+          <div>
+            <span className="form-kicker">
+              {!e.published ? 'Draft' : e.date < stLouisDate() ? 'Past' : 'Published'}
+            </span>
+            <h3>{e.title}</h3>
+            <p>
+              {eventDateLabel(e.date)} {clockTime(e.time)}
+            </p>
+            <p>{e.venue}</p>
+          </div>
+          <button className="button secondary" onClick={() => setEditing(e)}>
+            Edit event
+          </button>
+        </article>
+      ))}
+    </>
+  )
+}
+
+function Offices({ data, save, busy }) {
+  return (
+    <>
+      <h2>Trustee roles</h2>
+      <p>Assign one office per trustee. These changes update Our Team and do not grant admin access.</p>
+      <form
+        className="tags-form"
+        key={data.revision}
+        onSubmit={(e) => {
+          e.preventDefault()
+          const assignments = new FormData(e.currentTarget).getAll('trustee').map((id) => id || null)
+          save('offices', 'PUT', { assignments, revision: data.revision }, 'Executive Committee updated.')
+        }}
+      >
+        {data.committee.map((c) => (
+          <label key={c.role}>
+            {c.role}
+            <select name="trustee" defaultValue={c.id || ''}>
+              <option value="">Position open</option>
+              {trustees.map((t) => (
+                <option value={t.id} key={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+        <button className="button button-green" disabled={busy}>
+          Save roles
+        </button>
+      </form>
+    </>
+  )
+}
+
+function Signups({ events, onExpired }) {
+  const [event, setEvent] = useState(
+    String(events.find((e) => e.date >= stLouisDate())?.id || events[0]?.id || 'general'),
+  )
+  const [rows, setRows] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    setRows(null)
+    setError('')
+    api('admin/roster/' + event)
+      .then((d) => {
+        if (active) setRows(d)
+      })
+      .catch((e) => {
+        if (!active) return
+        if (e.status === 401) onExpired()
+        else setError(e.message)
+      })
+    return () => {
+      active = false
+    }
+  }, [event])
+  return (
+    <>
+      <h2>Signups and pledges</h2>
+      <select
+        className="roster-picker"
+        aria-label="Signups for"
+        value={event}
+        onChange={(e) => setEvent(e.target.value)}
+      >
+        <option value="general">TAGS general fund</option>
+        {events.map((ev) => (
+          <option value={ev.id} key={ev.id}>
+            {ev.title} · {eventDateLabel(ev.date)}
+          </option>
+        ))}
+      </select>
+      {error && (
+        <p role="alert" className="problem">
+          {error}
+        </p>
+      )}
+      {!rows && !error && <p>Loading…</p>}
+      {rows &&
+        Object.entries({ rsvps: 'RSVPs', volunteers: 'Volunteers', pledges: 'Contribution pledges' }).map(
+          ([key, title]) =>
+            (event !== 'general' || key === 'pledges') && (
+              <section className="roster" key={key}>
+                <h3>{title}</h3>
+                {!rows[key].length && <p>No entries yet.</p>}
+                {rows[key].map((r, i) => (
+                  <article key={i} className="record">
+                    <div>
+                      <strong>
+                        {r.first_name} {r.last_name}
+                      </strong>
+                      <p>
+                        <a href={'mailto:' + r.email}>{r.email}</a> · {r.phone}
+                      </p>
+                      <p>{r.comments}</p>
+                    </div>
+                    <div>
+                      {key === 'rsvps' ? (
+                        <>
+                          {r.attendee_count} attending
+                          {r.bringing_bathukamma != null && (
+                            <p>Bringing Bathukamma · {r.bringing_bathukamma ? 'Yes' : 'No'}</p>
+                          )}
+                        </>
+                      ) : key === 'volunteers' ? (
+                        r.group_name
+                      ) : (
+                        (r.amount_cents / 100).toLocaleString('en-US', {
+                          style: 'currency',
+                          currency: 'USD',
+                        }) + ' pledged'
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </section>
+            ),
+        )}
+    </>
+  )
+}
+
+export default function Admin({ organization }) {
+  const [data, setData] = useState(null)
+  const [tab, setTab] = useState('Members')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(true)
+  const [version, setVersion] = useState(0)
+  function expire() {
+    setData(null)
+    setNotice('')
+    setError('Session expired. Sign in again.')
+  }
+  useEffect(() => {
+    window.scrollTo(0, 0)
+    let active = true
+    api('admin/dashboard')
+      .then((d) => {
+        if (active) setData(d)
+      })
+      .catch((e) => {
+        if (active && e.status !== 401) setError(e.message)
+      })
+      .finally(() => {
+        if (active) setBusy(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+  useEffect(() => {
+    if (!data) return
+    const timer = setTimeout(expire, Math.max(0, data.deadline * 1000 - Date.now()))
+    return () => clearTimeout(timer)
+  }, [data])
+  async function save(path, method, body, message, after) {
+    if (busy) return
+    setBusy(true)
+    setNotice('')
+    setError('')
+    let saved = false
+    try {
+      if (path) {
+        await api(path === 'login' ? 'login' : 'admin/' + path, method, body)
+        saved = true
+      }
+      if (path === 'logout') {
+        setData(null)
+        setTab('Members')
+        return
+      }
+      after?.()
+      setData(await api('admin/dashboard'))
+      setVersion((v) => v + 1)
+      setNotice(message)
+    } catch (e) {
+      if (e.status === 401 && data) expire()
+      else setError(saved ? 'Saved. Refresh to see the latest changes.' : e.message)
+    } finally {
+      setBusy(false)
+      if (path && path !== 'login') window.scrollTo(0, 0)
+    }
+  }
+  return (
+    <div className="admin-page">
+      <header className="admin-top">
+        <div className="wrap">
+          <Brand organization={organization} />
+          <a href="#home">
+            <ArrowLeft size={16} /> Public site
+          </a>
+          {data && (
+            <button disabled={busy} onClick={() => save('logout', 'POST', {})}>
+              <LogOut size={16} /> Sign out
+            </button>
+          )}
+        </div>
+      </header>
+      <main className={'wrap admin-main' + (data ? '' : ' login-main')}>
+        {data && (
+          <>
+            <div className="panel-head">
+              <h1>Administration</h1>
+              <button
+                className="text-link"
+                disabled={busy}
+                onClick={() => save(null, null, null, 'Up to date.')}
+              >
+                <RefreshCw size={16} /> Refresh
+              </button>
+            </div>
+            <nav aria-label="Administration">
+              {tabs.map(([name, Icon]) => (
+                <button
+                  key={name}
+                  aria-pressed={tab === name}
+                  disabled={busy}
+                  onClick={() => {
+                    setTab(name)
+                    setNotice('')
+                    setError('')
+                  }}
+                >
+                  <Icon size={18} />
+                  {name}
+                </button>
+              ))}
+            </nav>
+          </>
+        )}
+        {error && (
+          <p role="alert" className="problem">
+            {error}
+          </p>
+        )}
+        {notice && (
+          <p role="status" className="notice">
+            {notice}
+          </p>
+        )}
+        {!data ? (
+          busy ? (
+            <p role="status">Checking access…</p>
+          ) : (
+            <Login busy={busy} onLogin={(body) => save('login', 'POST', body, '')} />
+          )
+        ) : (
+          <section className="admin-panel" aria-busy={busy}>
+            {tab === 'Members' && <Applications items={data.memberships} save={save} busy={busy} />}
+            {tab === 'Events' && <EventsPanel key={version} items={data.events} save={save} busy={busy} />}
+            {tab === 'Trustee roles' && <Offices data={data} save={save} busy={busy} />}
+            {tab === 'Signups' && <Signups key={version} events={data.events} onExpired={expire} />}
+          </section>
+        )}
+      </main>
+    </div>
+  )
+}

@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { Photo, usePhotoNavigation } from './Photo'
 
-function Dialog({ title, onDismiss, children, className, navigation }) {
+export function Dialog({ title, onDismiss, children, className, navigation }) {
   const ref = useRef(null)
   useLayoutEffect(() => {
     const dialog = ref.current
