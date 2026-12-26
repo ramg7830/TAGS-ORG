@@ -1,3 +1,4 @@
+import { decodePortrait } from './portraits.js'
 import { apply, lookup, matchMember } from './members.js'
 import { field, emailOf, query, requireThat, numberOf, digest, hex } from './common.js'
 import { stLouisDate, isEventDate } from '../src/content/events.js'
@@ -23,11 +24,20 @@ export async function catalog(db, admin = false) {
       FROM trustee_offices o LEFT JOIN trustees t ON t.id=o.trustee_id AND t.active=1
       ORDER BY o.rowid`,
     ),
-    query(db, 'SELECT id,name FROM trustees WHERE active=1 ORDER BY rowid'),
+    query(
+      db,
+      `SELECT id,name,photo_version,photo IS NOT NULL AS hasPhoto
+       FROM trustees WHERE active=1 ORDER BY rowid`,
+    ),
   ])
   return {
     events: events.results.map((e) => ({ ...e, groups: JSON.parse(e.groups) })),
-    trustees: trustees.results,
+    trustees: trustees.results.map(({ id, name, photo_version, hasPhoto }) => ({
+      id,
+      name,
+      ...(hasPhoto ? { photo: `/api/trustees/${id}/photo/${photo_version}.jpg` } : {}),
+      ...(admin ? { photoVersion: photo_version } : {}),
+    })),
     committee: offices.results.map(({ id, role, name }) => ({ id, role, name })),
     ...(admin && { revision: offices.results[0].revision }),
   }
@@ -36,17 +46,22 @@ export async function catalog(db, admin = false) {
 export async function addTrustee(db, body, adminId) {
   const name = field(body.name, 'trustee name', 120).normalize('NFC').replace(/\s+/g, ' ')
   requireThat(/\p{L}/u.test(name) && !/[\p{Cc}<>]/u.test(name), 'Enter the trustee’s full name.')
+  const photo = body.photo == null ? null : decodePortrait(body.photo)
   // Restore returning trustees under their original ID so portraits still match.
   const trustee = await query(
     db,
-    `INSERT INTO trustees(id,name,name_key,updated_by) VALUES(?,?,?,?)
+    `INSERT INTO trustees(id,name,name_key,updated_by,photo,photo_version) VALUES(?,?,?,?,?,?)
      ON CONFLICT(name_key) DO UPDATE SET name=excluded.name,active=1,
+       photo=coalesce(excluded.photo, trustees.photo),
+       photo_version=trustees.photo_version+excluded.photo_version,
        updated_by=excluded.updated_by,updated_at=unixepoch()
      WHERE trustees.active=0 RETURNING id,name`,
     crypto.randomUUID(),
     name,
     name.toLowerCase(),
     adminId,
+    photo,
+    photo ? 1 : 0,
   ).first()
   requireThat(trustee, 'This name is already on the trustee list.', 409)
   return trustee

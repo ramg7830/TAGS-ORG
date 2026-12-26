@@ -1,3 +1,4 @@
+import { servePortrait, savePortrait } from './portraits.js'
 import { forget, remember, sessionHash } from './autofill.js'
 import { lookup, reissue } from './members.js'
 import { login, authorize } from './auth.js'
@@ -14,7 +15,7 @@ import {
 } from './community.js'
 import { digest, Problem, json, numberOf, requireThat } from './common.js'
 
-async function readBody(request, url) {
+async function readBody(request, url, maxBytes = 16384) {
   requireThat(
     request.headers.get('Origin') === url.origin && request.headers.get('X-TAGS-Request') === '1',
     'Please submit this form from the TAGS website.',
@@ -27,7 +28,7 @@ async function readBody(request, url) {
   )
   const reader = request.body?.getReader()
   requireThat(reader, 'Missing form data.')
-  const bytes = new Uint8Array(16384)
+  const bytes = new Uint8Array(maxBytes)
   let used = 0
   while (true) {
     const { done, value } = await reader.read()
@@ -51,6 +52,8 @@ async function api(request, env, url) {
   const path = url.pathname
   const method = request.method
   const route = method + ' ' + path
+  const picture = /^\/api\/trustees\/([a-z0-9-]+)\/photo\/([1-9]\d*)\.jpg$/.exec(path)
+  if (method === 'GET' && picture) return servePortrait(db, picture[1], numberOf(picture[2]))
   if (route === 'GET /api/community') return json(await catalog(db))
 
   if (method === 'POST' && !path.startsWith('/api/admin/')) {
@@ -89,7 +92,9 @@ async function api(request, env, url) {
     }
   }
   if (path.startsWith('/api/admin/')) {
-    const body = method === 'GET' ? null : await readBody(request, url)
+    const photo = /^\/api\/admin\/trustees\/([a-z0-9-]+)\/photo$/.exec(path)
+    const upload = route === 'POST /api/admin/trustees' || (photo && method === 'PUT')
+    const body = method === 'GET' ? null : await readBody(request, url, upload ? 140000 : undefined)
     const logout = route === 'POST /api/admin/logout'
     const session = await authorize(request, db, logout)
     if (logout) return session
@@ -113,6 +118,10 @@ async function api(request, env, url) {
     }
     if (route === 'POST /api/admin/events') return json(await saveEvent(db, body), 201)
     if (method === 'PUT' && event) return json(await saveEvent(db, body, numberOf(event[1])))
+    if (photo && (method === 'PUT' || method === 'DELETE')) {
+      await savePortrait(db, photo[1], body, session.user_id, method === 'DELETE')
+      return json({ ok: true })
+    }
     if (route === 'POST /api/admin/trustees') return json(await addTrustee(db, body, session.user_id), 201)
     const trustee = /^\/api\/admin\/trustees\/([a-z0-9-]+)$/.exec(path)
     if (method === 'DELETE' && trustee) {

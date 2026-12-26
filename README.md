@@ -54,8 +54,8 @@ Admins publish events, trustees and officer assignments from the dashboard. Othe
 | What to change | Where and how |
 | --- | --- |
 | Organization, contact and social links | [organization.js](src/content/organization.js) holds the identity, welcome text, email, location and `socials`. Add verified entries as `{ name, url }`. Also update the no-script email and metadata in [index.html](index.html). |
-| Team | Use **Admin → Trustees** to add a full name or confirm removal from Our Team. Use **Executives Committee** to assign offices. Removal opens any office the person holds. Adding the same name again restores the original portrait ID and leaves office assignments up to the admin. New names display initials. See the [portrait guide](src/portraits/README.md). |
-| Profile photos | Save a web-ready headshot in [src/portraits](src/portraits/) using the person’s ID as the filename. See the [portrait guide](src/portraits/README.md) for all 13 filenames. No edits to the layout or gallery are needed. |
+| Team | Use **Admin → Trustees** to add or remove a trustee. Removal opens any office the person holds. Re-adding the same name restores the previous photo if one remains. Use **Executives Committee** to assign offices. |
+| Profile photos | Under **Trustees**, select **Upload photo** or **Edit photo**. Choose a JPG, PNG or WebP file up to 10 MB, adjust the crop and select **Save photo**. For a new trustee, select **Use photo** and then **Add trustee**. See the [portrait guide](src/portraits/README.md). |
 | Membership | Set plan names, fees in cents and the Zelle recipient in [membership.js](src/content/membership.js). Set the description, email subject and benefits in [organization.js](src/content/organization.js). |
 | Events | Use Admin → Events. Save as a draft or publish to open the forms. Dates use St. Louis time. An event stays open until the end of its date. Removing a group hides it from new signups and retains previous volunteers. |
 | Festivals, Telugu labels and culture | [traditions.js](src/content/traditions.js) pairs each story with a photo ID. Keep the `legacyId` values for old festival bookmarks. |

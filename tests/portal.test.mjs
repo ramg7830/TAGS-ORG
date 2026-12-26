@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync, readdirSync } from 'node:fs'
 import { randomBytes, createHash } from 'node:crypto'
+import sharp from 'sharp'
 import worker from '../worker/index.js'
 import { stLouisDate } from '../src/content/events.js'
 import { trustees as originalTrustees } from '../src/content/organization.js'
@@ -805,4 +806,73 @@ test('annual migration preserves old plans, member cards, settled payments and a
   )
   assert.equal(db.prepare('SELECT member_ref FROM member_cards').get().member_ref, before)
   db.close()
+})
+
+const jpegData = (bytes) => 'data:image/jpeg;base64,' + bytes.toString('base64')
+const portrait = (size = 320, color = 'green') =>
+  sharp({ create: { width: size, height: size, channels: 3, background: color } })
+    .jpeg()
+    .toBuffer()
+
+test('trustee photo changes require an admin, same origin and a bounded square JPEG', async () => {
+  const { call, login } = setup()
+  const path = 'admin/trustees/sharath-rao/photo'
+  const image = { photo: jpegData(await portrait()), version: 0 }
+  await call(path, 'PUT', image, 401)
+  await call(path, 'DELETE', { version: 0 }, 401)
+  await login()
+  await call(path, 'PUT', image, 403, { Origin: 'https://other.example' })
+  await call(path, 'PUT', { photo: image.photo }, 400)
+  for (const photo of [
+    'data:image/png;base64,AAAA',
+    'data:image/jpeg;base64,!',
+    jpegData(Buffer.from([255, 216, 255, 217])),
+    jpegData(await portrait(321)),
+  ]) {
+    await call(path, 'PUT', { photo, version: 0 }, 400)
+  }
+  await call('admin/trustees', 'POST', { name: 'Bad image', photo: 'invalid' }, 400)
+  await call(path, 'PUT', { version: 0, photo: jpegData(Buffer.alloc(100001)) }, 413)
+  await call(path, 'PUT', { version: 0, photo: jpegData(Buffer.alloc(106000)) }, 413)
+  await call(path, 'PUT', image)
+  await call(path, 'PUT', image, 409)
+  await call(path, 'DELETE', { version: 0 }, 409)
+  const info = (await call('admin/dashboard')).trustees.find((t) => t.id === 'sharath-rao')
+  assert.equal(info.photoVersion, 1)
+})
+
+test('public photo URLs follow replacements, deactivation and explicit deletion', async () => {
+  const { call, login, db, env } = setup()
+  await login()
+  const name = 'Example Trustee'
+  const bytes = await sharp(randomBytes(320 * 320 * 3), { raw: { width: 320, height: 320, channels: 3 } })
+    .jpeg({ quality: 70 })
+    .toBuffer()
+  assert(bytes.length > 16384)
+  const { id } = await call('admin/trustees', 'POST', { name, photo: jpegData(bytes) }, 201)
+  const path = 'admin/trustees/' + id
+  const url = (version) => '/api/trustees/' + id + '/photo/' + version + '.jpg'
+  const get = (version) => worker.fetch(new Request(origin + url(version)), env)
+  const info = async () => (await call('community')).trustees.find((t) => t.id === id)
+  assert.deepEqual(await info(), { id, name, photo: url(1) })
+  const response = await get(1)
+  assert.equal(response.headers.get('content-type'), 'image/jpeg')
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes)
+  const replacement = await portrait()
+  await call(path + '/photo', 'PUT', { version: 1, photo: jpegData(replacement) })
+  assert.equal((await info()).photo, url(2))
+  assert.equal((await get(1)).status, 404)
+  assert.deepEqual(Buffer.from(await (await get(2)).arrayBuffer()), replacement)
+  await call(path, 'DELETE', { revision: (await call('admin/dashboard')).revision })
+  assert.equal((await get(2)).status, 404)
+  await call(path + '/photo', 'DELETE', { version: 2 }, 409)
+  await call('admin/trustees', 'POST', { name }, 201)
+  assert.equal((await info()).photo, url(2))
+  await call(path + '/photo', 'DELETE', { version: 2 })
+  assert.equal((await get(2)).status, 404)
+  assert.deepEqual(await info(), { id, name })
+  const row = db.prepare('SELECT photo,photo_version FROM trustees WHERE id=?').get(id)
+  assert.equal(row.photo, null)
+  assert.equal(row.photo_version, 3)
 })

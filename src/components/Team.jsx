@@ -6,22 +6,14 @@ import { Flourish } from './Ornaments'
 import OfficerIcon from './OfficerIcon'
 import '../styles/team.css'
 
-// Vite resolves only files that exist. Empty slots make no network requests.
-const files = import.meta.glob('../portraits/*.{jpg,jpeg,png,webp,avif}', {
-  eager: true, import: 'default', query: '?url',
-})
-const portraits = Object.fromEntries(
-  Object.entries(files).map(([path, url]) => [path.split('/').pop().split('.')[0], url]),
-)
-
 export function Portrait({ member }) {
   const [failed, setFailed] = useState(null)
-  const src = member.name && (member.photo || portraits[member.id])
+  const src = member.photo
   return (
     <span className="portrait" aria-hidden="true">
       {member.name ? initials(member.name) : <UserRound />}
       {src && src !== failed && (
-        <img src={src} alt="" width="192" height="192" loading="lazy" decoding="async"
+        <img src={src} alt="" width="192" height="192" loading={src.startsWith('data:') ? 'eager' : 'lazy'} decoding="async"
           onError={() => setFailed(src)} />
       )}
     </span>

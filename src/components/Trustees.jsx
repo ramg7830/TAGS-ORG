@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { UserPlus, Trash2 } from 'lucide-react'
+import { UserPlus, Trash2, Camera } from 'lucide-react'
 import { Portrait } from './Team'
+import TrusteePhoto from './TrusteePhoto'
 
 export default function Trustees({ data, save, busy }) {
   const [name, setName] = useState('')
+  const [photo, setPhoto] = useState(null)
+  const [editing, setEditing] = useState(null)
   const [removing, setRemoving] = useState(null)
   const confirmation = useRef(null)
   useEffect(() => {
@@ -13,11 +16,26 @@ export default function Trustees({ data, save, busy }) {
   }, [removing])
   const offices = new Map(data.committee.map(({ id, role }) => [id, role]))
 
+  function updatePhoto(next) {
+    if (editing.id) {
+      save(
+        'trustees/' + editing.id + '/photo',
+        next ? 'PUT' : 'DELETE',
+        { version: editing.photoVersion, photo: next },
+        next ? 'Trustee photo saved.' : 'Photo removed. Initials are now displayed.',
+      )
+    } else {
+      setPhoto(next)
+    }
+    setEditing(null)
+  }
+
   function add(e) {
     e.preventDefault()
     if (!name.trim()) return
-    save('trustees', 'POST', { name: name.trim() }, 'Trustee added to Our Team.', () => {
+    save('trustees', 'POST', { name: name.trim(), photo }, 'Trustee added to Our Team.', () => {
       setName('')
+      setPhoto(null)
       setRemoving(null)
     })
   }
@@ -31,6 +49,7 @@ export default function Trustees({ data, save, busy }) {
 
   return (
     <>
+      {editing && <TrusteePhoto person={editing} onDismiss={() => setEditing(null)} onCommit={updatePhoto} />}
       <h2>
         Trustees <span className="trustee-count">{data.trustees.length}</span>
       </h2>
@@ -49,6 +68,19 @@ export default function Trustees({ data, save, busy }) {
             disabled={busy}
           />
         </label>
+        <button
+          type="button"
+          className="trustee-photo-button"
+          disabled={busy}
+          onClick={() => setEditing({ name: name.trim(), photo })}
+        >
+          {photo ? (
+            <Portrait member={{ name: name.trim() || 'New trustee', photo }} />
+          ) : (
+            <Camera size={18} aria-hidden="true" />
+          )}
+          {photo ? 'Edit photo' : 'Add photo (optional)'}
+        </button>
         <button className="button button-green" disabled={busy || !name.trim()}>
           <UserPlus size={18} aria-hidden="true" /> Add trustee
         </button>
@@ -93,15 +125,30 @@ export default function Trustees({ data, save, busy }) {
                   </div>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  className="remove-trustee"
-                  disabled={busy}
-                  aria-label={`Remove ${person.name}`}
-                  onClick={() => setRemoving(person.id)}
-                >
-                  <Trash2 size={16} aria-hidden="true" /> Remove
-                </button>
+                <div className="trustee-actions">
+                  <button
+                    type="button"
+                    className="trustee-photo-button"
+                    disabled={busy}
+                    aria-label={(person.photo ? 'Edit photo for ' : 'Upload photo for ') + person.name}
+                    onClick={() => {
+                      setRemoving(null)
+                      setEditing(person)
+                    }}
+                  >
+                    <Camera size={17} aria-hidden="true" />
+                    {person.photo ? 'Edit photo' : 'Upload photo'}
+                  </button>
+                  <button
+                    type="button"
+                    className="remove-trustee"
+                    disabled={busy}
+                    aria-label={`Remove ${person.name}`}
+                    onClick={() => setRemoving(person.id)}
+                  >
+                    <Trash2 size={16} aria-hidden="true" /> Remove
+                  </button>
+                </div>
               )}
             </li>
           )

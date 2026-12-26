@@ -1,25 +1,16 @@
-# Team portrait guide
+# Trustee photos
 
-Trustees use portraits. Executive Committee cards use role icons. Put approved, web-ready headshots in this folder. Use one file per person. The site shows initials in the gold frame until a portrait loads. To return to initials, move the image out of this folder and rebuild.
+Sign in at `/#admin` and open **Trustees**. Use only photos cleared for public display.
 
-Use the filename below or replace the `.jpg` extension with `.jpeg`, `.png`, `.webp` or `.avif`. Keep the extension lowercase. A square photo around 320 × 320 pixels, with the face centered and room for the circular crop, works well.
+1. For an existing trustee, choose **Upload photo** or **Edit photo**. For a new trustee, enter their name and select **Add photo (optional)**.
+2. Choose a JPG, PNG or WebP file up to 10 MB. Check the circular preview. For a rectangular image, move the slider to position the square crop.
+3. Select **Save photo**. For a new trustee, choose **Use photo** and then **Add trustee**.
+4. Open **Our Team** at `/#members` to check the result. The Executive Committee cards use office icons.
 
-| Name | Role | Example filename |
-| --- | --- | --- |
-| Sharath Rao | President | `sharath-rao.jpg` |
-| Rakesh Mora | Vice President | `rakesh-mora.jpg` |
-| Vinay Bele | Secretary | `vinay-bele.jpg` |
-| Rameshwar Gudimalla | Treasurer | `rameshwar-gudimalla.jpg` |
-| Sridhar Nadhikudi | Parliamentarian | `sridhar-nadhikudi.jpg` |
-| Kavitha Palle | Cultural Committee Chair | `kavitha-palle.jpg` |
-| Venkat Chintal | Founding Trustee | `venkat-chintal.jpg` |
-| Srinivas Sade | Founding Trustee | `srinivas-sade.jpg` |
-| Praveen Chinta | Founding Trustee | `praveen-chinta.jpg` |
-| Praveen Singirikonda | Founding Trustee | `praveen-singirikonda.jpg` |
-| Naveen Chepuri | Founding Trustee | `naveen-chepuri.jpg` |
-| Nand K. Rai | Founding Trustee | `nand-rai.jpg` |
-| Vinay Kanth Rao | Founding Trustee | `vinay-kantha-rao.jpg` |
+The browser sends only a 320 × 320 JPEG of up to 100 KB. D1 holds one image per trustee. No rebuild is needed for photo changes.
 
-Preview the result at the Our Team section (`#members`) on your local site. Run `npm test` to check for unassigned, duplicate and unreadable photos, then `npm run build` to refresh the static site. Vite picks up the files automatically. The gallery image script does not resize them.
+To display initials, use **Edit photo → Remove photo → Confirm removal**. Removing a trustee from the roster hides their photo and keeps it for reinstatement. To delete the stored image as well, remove the photo first.
 
-Manage names in **Admin → Trustees**. The table above lists the original portraits. New trustees display initials. Removing someone hides their card, and re-adding the same name restores their original photo. Remove obsolete image files separately when needed. Only include images cleared for public use.
+## Original source files
+
+This directory contains the original approved portraits for database setup. The [import script](../../scripts/import-portraits.mjs) matches each filename to a founding trustee ID. It skips previously uploaded or removed photos. The source files remain in Git and are separate from the images managed in D1.

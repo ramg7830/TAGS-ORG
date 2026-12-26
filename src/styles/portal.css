@@ -542,7 +542,7 @@
   color: var(--forest);
 }
 .tags-form.add-trustee {
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: end;
   padding: 16px;
   border-radius: 10px;
@@ -618,23 +618,138 @@
 .remove-confirm:hover {
   background: var(--wine-dark);
 }
+
+.trustee-actions,
+.photo-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.trustee-photo-button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  color: var(--forest);
+  min-height: 44px;
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 0.93rem;
+  font-weight: 650;
+}
+.add-trustee .trustee-photo-button {
+  --diameter: 34px;
+  border: 1px solid #acc6af;
+  min-height: 46px;
+  background: var(--paper);
+}
+.trustee-photo-button:hover {
+  background: #e4f3e8;
+}
+.photo-editor {
+  width: min(420px, 94vw);
+  border-top: 5px solid var(--gold);
+}
+.photo-editor .dialog-body {
+  padding: clamp(18px, 5vw, 30px);
+  display: grid;
+  text-align: center;
+  gap: 12px;
+}
+.photo-editor .icon-button.close {
+  background: var(--cream);
+  border: 1px solid var(--line);
+  color: var(--wine);
+}
+.photo-editor .icon-button.close:hover {
+  background: var(--wine);
+  color: white;
+}
+.photo-editor h2 {
+  text-align: left;
+  margin-right: 38px;
+}
+.photo-preview {
+  --diameter: clamp(110px, 20dvh, 160px);
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.photo-editor p {
+  font-size: 0.925rem;
+  line-height: 1.4;
+}
+.photo-editor p:not(.problem) {
+  color: var(--muted);
+}
+.photo-editor .remove-trustee {
+  justify-self: center;
+}
+.photo-crop {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  text-align: left;
+  color: var(--forest);
+  font-weight: 650;
+  font-size: 0.92rem;
+}
+.photo-crop input {
+  grid-column: 1/-1;
+  width: 100%;
+  margin: 6px 0;
+  min-height: 30px;
+  accent-color: var(--forest);
+}
+.photo-crop span {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.85rem;
+}
+.photo-crop span:last-child {
+  text-align: right;
+}
+.photo-actions {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.photo-editor .button {
+  padding: 11px 16px;
+  font-size: 0.95rem;
+}
+.photo-editor button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+@media (max-width: 740px) {
+  .tags-form.add-trustee {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px;
+  }
+  .trustee-list li {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .trustee-actions {
+    grid-column: 1/-1;
+    gap: 6px;
+  }
+  .trustee-actions button {
+    padding-inline: 0;
+    font-size: 0.85rem;
+  }
+}
 @media (max-width: 640px) {
   .admin-main nav button:nth-child(4) {
     grid-column: 1/-1;
     grid-row: 3;
-  }
-  .tags-form.add-trustee {
-    grid-template-columns: minmax(0, 1fr);
-    padding: 12px;
   }
   .trustee-list {
     --diameter: 36px;
   }
   .trustee-list li {
     gap: 10px;
-  }
-  .remove-trustee {
-    padding-inline: 0;
-    font-size: 0.85rem;
   }
 }

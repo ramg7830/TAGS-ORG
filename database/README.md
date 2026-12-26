@@ -1,6 +1,6 @@
 # TAGS database design
 
-[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Annual memberships](migrations/0004_annual_memberships.sql) · [Autofill sessions](migrations/0005_member_autofill_sessions.sql) · [Participation IDs](migrations/0006_participation_member_ids.sql) · [Trustees](migrations/0007_trustees.sql) · [Example records and reports](example.sql)
+[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Annual memberships](migrations/0004_annual_memberships.sql) · [Autofill sessions](migrations/0005_member_autofill_sessions.sql) · [Participation IDs](migrations/0006_participation_member_ids.sql) · [Trustees](migrations/0007_trustees.sql) · [Trustee photos](migrations/0008_trustee_photos.sql) · [Example records and reports](example.sql)
 
 Use one profile per person and one event per dated celebration. For example, a person can volunteer for two Bathukamma groups, give twice, and RSVP for four people. That adds **one volunteer, four attendees, and the sum of both gifts** to the event report.
 
@@ -76,10 +76,11 @@ npm run admin -- --local disable admin@example.org
 
 Create and rotate save a new 256-bit random key to a mode 0600 file under `~/.config/tags-org/`. Import it into a password manager and remove the file. A rotation re-enables a disabled admin. Never use a human-chosen password with this verifier. The database stores SHA-256 digests of random keys and random session tokens. Key rotation, account disablement, and removal of the Admin role revoke active sessions. Session cookies use Secure, HttpOnly and SameSite=Strict. Sessions expire after 30 minutes of inactivity or eight hours total.
 
-Use the [Worker entry point](../worker/index.js) for route definitions. Only the public catalog returns anonymous data. Send JSON writes from the same origin with `X-TAGS-Request: 1`. The request body limit is 16 KiB. The rate limit bindings allow 8 login attempts and 30 public submissions per minute per client IP per Cloudflare location. These limits are best effort. Watch for shared networks at events. Review retention of contact details and login history with TAGS before collecting real submissions.
+Use the [Worker entry point](../worker/index.js) for route definitions. The public catalog and active trustee portraits are readable without signing in. Send JSON writes from the same origin with `X-TAGS-Request: 1`. The request body limit is 16 KiB. Trustee creation and photo upload accept up to 140,000 bytes to accommodate a base64 JPEG. The rate limit bindings allow 8 login attempts and 30 public submissions per minute per client IP per Cloudflare location. These limits are best effort. Watch for shared networks at events. Review retention of contact details and login history with TAGS before collecting real submissions.
 
 | Route | Purpose |
 | --- | --- |
+| GET /api/trustees/:id/photo/:version.jpg | Current public JPEG for an active trustee. Earlier versions and removed photos return 404 at the origin. Browsers may cache the previous URL for up to one hour. |
 | GET /api/community | Published events from today onward, open groups, active trustees and current public offices |
 | POST /api/memberships | Supply plan (`family_annual` or `single_annual`), age, gender and transactionId with the primary contact. The API sets the St. Louis year and rejects a stale year. Family Annual accepts up to three additional `familyMembers` with firstName, lastName, age and gender. An optional address object holds street1, street2, city, county, state, zip and country. The Worker records 5,000 cents for Family Annual or 2,500 cents for Single Annual. The Zelle reference and approval do not mark the fee paid. |
 | POST /api/member-lookup | For `volunteers`, `rsvps` and `pledges` send `kind` and one ID, email or phone in `memberId`. Outside a matching session, send a second distinct detail in `memberContact`. Repeat the same fields on submission. A full code still works by itself. The API supports address lookup for kind=memberships. The registration screen uses manual entry and does not call this endpoint. |
@@ -94,13 +95,15 @@ Use the [Worker entry point](../worker/index.js) for route definitions. Only the
 | PATCH /api/admin/memberships/:id | Decide a pending application once. Record the reviewer and time. |
 | POST /api/admin/events · PUT /api/admin/events/:id | Create or edit an event with its groups. Edits require the current revision. |
 | GET /api/admin/roster/:id | Private RSVP, volunteer and pledge lists. Use `general` for pledges without an event. |
-| POST /api/admin/trustees | Supply the public display `name`. Active names must be unique after normalizing case and whitespace. Re-adding an inactive name preserves its portrait ID. |
+| POST /api/admin/trustees | Supply the public display `name` and optionally `photo` as a JPEG data URL. Active names must be unique after normalizing case and whitespace. Re-adding an inactive name preserves its portrait ID. |
+| PUT /api/admin/trustees/:id/photo | Send `version` from the dashboard trustee's `photoVersion` and `photo` as a JPEG data URL. A stale version returns 409. |
+| DELETE /api/admin/trustees/:id/photo | Send `version` to clear the JPEG and display initials. |
 | DELETE /api/admin/trustees/:id | Supply the dashboard `revision` in the JSON body. Deactivate the trustee and vacate any assigned office together. |
 | PUT /api/admin/offices | Save all six roles in one transaction using the current revision. One office per trustee, with vacancies allowed. |
 
 ### Public team
 
-Migration 0007 seeds the thirteen existing trustees with their original portrait IDs. Public responses expose only active IDs and names. The dashboard records which admin changed a trustee and when. The six offices share a revision, which advances when a trustee is removed or assignments change. Refresh after a stale edit. Managing the public list has no effect on site credentials, memberships or account permissions.
+Migration 0007 seeds the thirteen existing trustees with their original portrait IDs. Public trustee records contain an ID, a name and an optional versioned photo URL. The dashboard records which admin changed a trustee and when. The six offices share a revision, which advances when a trustee is removed or assignments change. Refresh after a stale edit. Managing the public list has no effect on site credentials, memberships or account permissions.
 
 ### Member autofill and payment references
 
@@ -134,6 +137,12 @@ sqlite3 -bail -header -column :memory: ".read database/schema.sql" ".read databa
 ```
 
 The example returns an active membership, two volunteer assignments and one event total with four attendees, one party bringing Bathukamma, one distinct volunteer and 4,000 cents contributed. It also shows registration, a failed login, a phone logout and a laptop session that remains active. The example uses dummy digests and a placeholder password hash.
+
+## Trustee photos
+
+Migration 0008 adds a nullable BLOB and a photo version to each trustee. The editor resizes the selected file in the browser. The Worker checks JPEG structure, dimensions (320 × 320) and size (at most 100,000 bytes). Each save replaces the current bytes. Removing a photo clears the BLOB and advances its version. Deactivating a trustee hides the photo but keeps it for reinstatement.
+
+Both database setup commands run [the original portrait import](../scripts/import-portraits.mjs) after applying migrations. It only populates empty slots at version zero. Repeating the import preserves admin changes and removals. Run `SELECT count(photo), coalesce(sum(length(photo)),0) FROM trustees` for the stored image count and byte total, excluding database overhead.
 
 ## D1 setup and updates
 
