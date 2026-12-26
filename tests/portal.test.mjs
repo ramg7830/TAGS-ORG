@@ -340,7 +340,10 @@ test('short IDs require a matching email or phone on lookup and submission and n
     await call(kind, 'POST', { ...body, email: 'other@example.org' }, 202)
   }
   for (const table of ['event_rsvps', 'volunteers', 'contribution_pledges'])
-    assert.equal(db.prepare('SELECT user_id FROM ' + table).get().user_id, 2)
+    assert.deepEqual(
+      { ...db.prepare('SELECT user_id,member_id FROM ' + table).get() },
+      { user_id: 2, member_id: memberId.toUpperCase() },
+    )
   const short = { memberId, memberContact: person.email }
   await call('member-lookup', 'POST', { ...short, kind: 'memberships' }, 404)
   await call('memberships', 'POST', { ...registration, ...short }, 404)
@@ -425,6 +428,79 @@ test('email and phone work in either order, with no arbitrary choice on shared d
   await call('admin/memberships/1/reissue', 'POST', {})
   await call('member-lookup', 'POST', { kind: 'volunteers', memberId: ref }, 404, session)
   assert.equal(db.prepare('SELECT count(*) n FROM member_autofill_sessions WHERE user_id=2').get().n, 0)
+})
+
+test('manual participation links one matching member privately across all three forms', async () => {
+  const { call, login, db } = setup()
+  await login()
+  await call('admin/events', 'POST', event, 201)
+  const { memberId } = await call('memberships', 'POST', { ...registration, firstName: 'Anu Devi' }, 202)
+  const ref = memberId.split('.')[0]
+  const detail = {
+    firstName: '  ANU   devi ',
+    lastName: ' rAo ',
+    email: ' ANU@EXAMPLE.ORG ',
+    phone: '+1 (314) 555-1212',
+    eventId: 1,
+    groupId: 1,
+    attendees: 3,
+    amount: '10',
+    memberId: '',
+    member_id: 'TAGS-0000000000',
+  }
+  for (const kind of ['rsvps', 'volunteers', 'pledges']) {
+    const result = await call(kind, 'POST', { ...detail, requestId: crypto.randomUUID() }, 202)
+    assert.deepEqual(result, { ok: true })
+  }
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  await call('pledges', 'POST', { ...detail, eventId: '', requestId: crypto.randomUUID() }, 202)
+  const roster = await call('admin/roster/1')
+  for (const rows of Object.values(roster)) {
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].member_id, ref)
+    assert.equal(rows[0].first_name, 'Anu Devi')
+  }
+  assert.equal((await call('admin/roster/general')).pledges[0].member_id, ref)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM users').get().n, 2)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM member_autofill_sessions').get().n, 1)
+  await call('rsvps', 'POST', { ...detail, memberId, attendees: 10 }, 202)
+  assert.equal(db.prepare('SELECT attendee_count FROM event_rsvps').get().attendee_count, 3)
+  assert(!JSON.stringify(roster).includes(memberId))
+})
+
+test('manual attribution requires all four fields, accepts legacy members and skips ambiguous or declined matches', async () => {
+  const { call, login, db } = setup()
+  await call('memberships', 'POST', registration, 202)
+  const pledge = async (changes) => {
+    await call('pledges', 'POST', { ...person, amount: '3', requestId: crypto.randomUUID(), ...changes }, 202)
+    return db.prepare('SELECT user_id,member_id FROM contribution_pledges ORDER BY id DESC LIMIT 1').get()
+  }
+  for (const changes of [
+    { firstName: 'Another' },
+    { lastName: 'Another' },
+    { email: 'other@example.org' },
+    { phone: '3145551213' },
+  ]) {
+    const guest = await pledge(changes)
+    assert.equal(guest.member_id, null)
+    assert.notEqual(guest.user_id, 2)
+  }
+  // An imported member may have no guest key or private lookup code.
+  db.exec(`INSERT INTO users(first_name,last_name,email,phone) VALUES ('Anu','Rao','anu@example.org','+1 314-555-1212');
+    INSERT INTO user_roles SELECT (SELECT max(id) FROM users),id FROM roles WHERE name='Member';`)
+  const legacy = db.prepare('SELECT user_id,member_ref FROM member_cards ORDER BY user_id DESC LIMIT 1').get()
+  const ambiguous = await pledge({})
+  assert.equal(ambiguous.member_id, null)
+  assert(![2, legacy.user_id].includes(ambiguous.user_id))
+  await login()
+  await call('admin/memberships/1', 'PATCH', { status: 'cancelled' })
+  const matched = await pledge({})
+  assert.equal(matched.user_id, legacy.user_id)
+  assert.equal(matched.member_id, legacy.member_ref)
+  db.prepare('DELETE FROM user_roles WHERE user_id=?').run(legacy.user_id)
+  const guest = await pledge({})
+  assert.equal(guest.member_id, null)
+  assert.equal(guest.user_id, ambiguous.user_id)
 })
 
 test('renewals and all three other forms reuse one verified user without granting account access', async () => {

@@ -370,6 +370,7 @@ function Signups({ events, onExpired }) {
                       <p>
                         <a href={'mailto:' + r.email}>{r.email}</a> · {r.phone}
                       </p>
+                      {r.member_id && <p>Member ID · {r.member_id}</p>}
                       <p>{r.comments}</p>
                     </div>
                     <div>

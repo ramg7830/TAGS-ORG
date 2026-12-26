@@ -1,4 +1,4 @@
-import { apply, lookup } from './members.js'
+import { apply, lookup, matchMember } from './members.js'
 import { field, emailOf, query, requireThat, numberOf, digest, hex } from './common.js'
 import { stLouisDate, isEventDate } from '../src/content/events.js'
 import { committee, trustees } from '../src/content/organization.js'
@@ -171,19 +171,19 @@ export async function roster(db, id) {
   const results = await db.batch([
     query(
       db,
-      `SELECT first_name,last_name,email,phone,comments,attendee_count,bringing_bathukamma
+      `SELECT member_id,first_name,last_name,email,phone,comments,attendee_count,bringing_bathukamma
       FROM rsvp_roster WHERE event_id=? ORDER BY last_name,first_name`,
       id,
     ),
     query(
       db,
-      `SELECT first_name,last_name,email,phone,comments,group_name
+      `SELECT member_id,first_name,last_name,email,phone,comments,group_name
       FROM volunteer_roster WHERE event_id=? ORDER BY group_name,last_name`,
       id,
     ),
     query(
       db,
-      `SELECT first_name,last_name,email,phone,comments,amount_cents
+      `SELECT p.member_id,first_name,last_name,email,phone,comments,amount_cents
       FROM contribution_pledges p JOIN users u ON p.user_id=u.id
       WHERE p.event_id IS ? ORDER BY p.id DESC`,
       id,
@@ -198,6 +198,7 @@ export async function submit(db, kind, body, session) {
   const memberId = field(body.memberId, 'member details', 254, false)
   const contactQueries = []
   let key, person
+  let memberRef = null
   if (memberId) {
     const verified = await lookup(db, memberId, kind, body.memberContact, session)
     // Another tab may have switched the browser to a different family member
@@ -211,6 +212,7 @@ export async function submit(db, kind, body, session) {
         404,
       )
     }
+    memberRef = verified.memberRef
     key = verified.userId
     person = '?'
   } else {
@@ -219,20 +221,31 @@ export async function submit(db, kind, body, session) {
     const email = emailOf(body.email)
     const phone = field(body.phone, 'phone', 25).replace(/[\s().+-]/g, '')
     requireThat(/^\d{7,15}$/.test(phone), 'Enter a valid phone number with an area code.')
-    key = hex(await digest(JSON.stringify([first.toLowerCase(), last.toLowerCase(), email, phone])))
-    person = '(SELECT id FROM users WHERE guest_key=?)'
-    contactQueries.push(
-      query(
-        db,
-        `INSERT INTO users(first_name,last_name,email,phone,guest_key)
-      VALUES(?,?,?,?,?) ON CONFLICT(guest_key) DO NOTHING`,
-        first,
-        last,
-        email,
-        phone,
-        key,
-      ),
+    const guestKey = hex(
+      await digest(JSON.stringify([first.toLowerCase(), last.toLowerCase(), email, phone])),
     )
+    const match =
+      kind === 'memberships' ? { guestKey } : await matchMember(db, first, last, email, phone, guestKey)
+    if (match.memberRef) {
+      key = match.userId
+      memberRef = match.memberRef
+      person = '?'
+    } else {
+      key = match.guestKey
+      person = '(SELECT id FROM users WHERE guest_key=?)'
+      contactQueries.push(
+        query(
+          db,
+          `INSERT INTO users(first_name,last_name,email,phone,guest_key)
+           VALUES(?,?,?,?,?) ON CONFLICT(guest_key) DO NOTHING`,
+          first,
+          last,
+          email,
+          phone,
+          key,
+        ),
+      )
+    }
   }
   const today = stLouisDate()
   const eventId =
@@ -253,9 +266,10 @@ export async function submit(db, kind, body, session) {
     requireThat(typeof body.requestId === 'string' && /^[\da-f-]{36}$/.test(body.requestId))
     insert = query(
       db,
-      `INSERT INTO contribution_pledges(user_id,event_id,amount_cents,comments,request_id)
-      SELECT ${person},?,?,?,? WHERE ? IS NULL OR EXISTS (${valid}) ON CONFLICT(request_id) DO NOTHING`,
+      `INSERT INTO contribution_pledges(user_id,member_id,event_id,amount_cents,comments,request_id)
+      SELECT ${person},?,?,?,?,? WHERE ? IS NULL OR EXISTS (${valid}) ON CONFLICT(request_id) DO NOTHING`,
       key,
+      memberRef,
       eventId,
       Math.round(Number(amount) * 100),
       comments,
@@ -273,9 +287,10 @@ export async function submit(db, kind, body, session) {
     )
     insert = query(
       db,
-      `INSERT INTO volunteers(user_id,event_volunteer_group_id,comments)
-      VALUES (${person},(${group}),?) ON CONFLICT DO NOTHING`,
+      `INSERT INTO volunteers(user_id,member_id,event_volunteer_group_id,comments)
+      VALUES (${person},?,(${group}),?) ON CONFLICT DO NOTHING`,
       key,
+      memberRef,
       groupId,
       eventId,
       today,
@@ -286,10 +301,11 @@ export async function submit(db, kind, body, session) {
     requireThat([true, false, null, undefined].includes(body.bringing))
     insert = query(
       db,
-      `INSERT INTO event_rsvps(user_id,event_id,attendee_count,bringing_bathukamma,comments)
-      VALUES (${person},(${valid}),?,CASE WHEN (SELECT asks_bathukamma FROM events WHERE id=?)
+      `INSERT INTO event_rsvps(user_id,member_id,event_id,attendee_count,bringing_bathukamma,comments)
+      VALUES (${person},?,(${valid}),?,CASE WHEN (SELECT asks_bathukamma FROM events WHERE id=?)
       THEN ? END,?) ON CONFLICT DO NOTHING`,
       key,
+      memberRef,
       eventId,
       today,
       count,

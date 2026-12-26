@@ -8,6 +8,41 @@ const newCode = () => hex(crypto.getRandomValues(new Uint8Array(16)))
 const invalid =
   'We couldn’t match those details to one member. Try your Member ID or enter the form manually.'
 
+const eligible = `(
+      EXISTS(SELECT 1 FROM memberships WHERE user_id=u.id AND status IN ('pending','approved'))
+      OR EXISTS(SELECT 1 FROM user_roles r JOIN roles ON roles.id=r.role_id WHERE r.user_id=u.id AND roles.name='Member')
+    )`
+
+const normalizedName = (name) => name.trim().normalize('NFC').replace(/\s+/g, ' ').toLowerCase()
+
+// A manual match is an internal attribution only. It never returns contact
+// details, starts an autofill session, or requires a private lookup code.
+export async function matchMember(db, first, last, email, phone, guestKey) {
+  const { results } = await query(
+    db,
+    `SELECT u.id AS userId,u.first_name,u.last_name,u.email,u.phone,u.guest_key,
+      CASE WHEN ${eligible} THEN c.member_ref END AS memberRef
+    FROM users u JOIN member_cards c ON c.user_id=u.id
+    WHERE u.email=? OR u.guest_key=?`,
+    email,
+    guestKey,
+  ).all()
+  const digits = lookupDetail(phone).value
+  const matches = results.filter(
+    (row) =>
+      row.memberRef &&
+      row.email?.toLowerCase() === email &&
+      normalizedName(row.first_name) === normalizedName(first) &&
+      normalizedName(row.last_name) === normalizedName(last) &&
+      lookupDetail(row.phone || '')?.value === digits,
+  )
+  if (matches.length === 1) return { userId: matches[0].userId, memberRef: matches[0].memberRef }
+
+  // A previous application can own the usual guest key even when the match is
+  // ambiguous or the application was declined. Keep that guest separate.
+  return { guestKey: results.some((row) => row.guest_key === guestKey) ? 'guest:' + guestKey : guestKey }
+}
+
 // A single detail only searches the member bound to this browser session.
 // On a new browser require two different matching details or the full private code.
 export async function lookup(db, memberId, kind, memberContact, session) {
@@ -47,21 +82,19 @@ export async function lookup(db, memberId, kind, memberContact, session) {
 
   const { results } = await query(
     db,
-    `SELECT u.id AS userId,c.lookup_hash AS cardHash,u.first_name AS firstName,u.last_name AS lastName,
+    `SELECT u.id AS userId,c.member_ref AS memberRef,c.lookup_hash AS cardHash,u.first_name AS firstName,u.last_name AS lastName,
     u.email,u.phone,a.street1,a.street2,a.city,a.county,a.state,a.zip,a.country
     FROM member_cards c JOIN users u ON c.user_id=u.id
     LEFT JOIN addresses a ON a.id=c.autofill_address_id
-    WHERE ${filters.join(' AND ')} AND (
-      EXISTS(SELECT 1 FROM memberships WHERE user_id=u.id AND status IN ('pending','approved'))
-      OR EXISTS(SELECT 1 FROM user_roles r JOIN roles ON roles.id=r.role_id WHERE r.user_id=u.id AND roles.name='Member')
-    ) LIMIT 2`,
+    WHERE ${filters.join(' AND ')} AND ${eligible} LIMIT 2`,
     ...args,
   ).all()
   // Shared family details must never select an arbitrary member.
   requireThat(results.length === 1, invalid, 404)
-  const { userId, cardHash, firstName, lastName, email, phone, ...address } = results[0]
+  const { userId, memberRef, cardHash, firstName, lastName, email, phone, ...address } = results[0]
   return {
     userId,
+    memberRef,
     cardHash,
     usedSession,
     contact: {

@@ -1,6 +1,6 @@
 # TAGS database design
 
-[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Annual memberships](migrations/0004_annual_memberships.sql) · [Autofill sessions](migrations/0005_member_autofill_sessions.sql) · [Example records and reports](example.sql)
+[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Annual memberships](migrations/0004_annual_memberships.sql) · [Autofill sessions](migrations/0005_member_autofill_sessions.sql) · [Participation IDs](migrations/0006_participation_member_ids.sql) · [Example records and reports](example.sql)
 
 Use one profile per person and one event per dated celebration. For example, a person can volunteer for two Bathukamma groups, give twice, and RSVP for four people. That adds **one volunteer, four attendees, and the sum of both gifts** to the event report.
 
@@ -105,6 +105,8 @@ Outside a matching session, the API requires two distinct details from the short
 Migration 0003 assigns references to existing applicants and members. After confirming ownership, an admin can issue a private code on an approved application. Replacing a code preserves the reference. Declining the only remaining application disables that code. A repeat application with matching guest details never discloses an existing code. Address changes reach the profile when an admin approves the application. A renewal must use the full ID to replace the saved autofill address.
 
 Application transaction references are unique across pending and approved applications, ignoring case. A repeated membership or payment reference returns HTTP 409. Historical rows can lack a reference. This text is self-reported and independent of settled funds in `membership_payments`. The public lookup omits all transaction references, comments and past answers.
+
+Migration 0006 adds a nullable `member_id` referencing `member_cards.member_ref` to `volunteers`, `event_rsvps` and `contribution_pledges`. Each new submission records the short ID from a successful autofill or one unique manual match. Earlier rows are unchanged. Manual matching checks all four primary contact fields, ignoring name case and extra whitespace, email case, phone formatting and an optional US country code. Pending or approved applications and assigned Member roles qualify. Ambiguous and unmatched entries remain guests. Signup rosters show the reference to admins. A manual match does not disclose membership to the submitter, create a session or prove identity.
 
 The public forms match guest records by a normalized combination of first name, last name, phone and email. Unverified submissions cannot update existing entries. Repeating an RSVP, volunteer assignment or membership application keeps the original. Contact changes can create separate records, so administrators should verify applications before approval. A submitted pledge is a commitment only. No card collection, automatic receipts, expenses or export functionality is included.
 
