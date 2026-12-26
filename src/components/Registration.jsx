@@ -2,8 +2,9 @@ import { useState, useEffect, useRef } from 'react'
 import { ArrowRight, Check, CalendarDays } from 'lucide-react'
 import { Address, addressFields, MemberLookup, MemberReceipt } from './MemberId'
 import { Dialog } from './Dialogs'
-import { api, plans } from '../api'
-import { eventDateLabel, stLouisDate, upcomingEvents } from '../content/events'
+import { api } from '../api'
+import { AgeGender, collectFamily, FamilyMembers, MembershipPlan } from './Membership'
+import { eventDateLabel, upcomingEvents } from '../content/events'
 
 const forms = {
   memberships: [
@@ -37,6 +38,7 @@ export default function Registration({ kind, selected, events, onDismiss, email 
   const [title, cta, success, message] = forms[kind]
   const [eventId, setEventId] = useState(selected || '')
   const [requestId] = useState(() => crypto.randomUUID())
+  const [plan, setPlan] = useState('family_annual')
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(null)
   const [looking, setLooking] = useState(false)
@@ -65,6 +67,7 @@ export default function Registration({ kind, selected, events, onDismiss, email 
       return
     }
     if (member) {
+      data.familyMembers = collectFamily(data)
       if (data.street1 !== undefined)
         data.address = Object.fromEntries(addressFields.map(([name]) => [name, data[name]]))
       for (const [name] of addressFields) delete data[name]
@@ -86,6 +89,11 @@ export default function Registration({ kind, selected, events, onDismiss, email 
         <div className="receipt" role="status">
           <Check size={48} aria-hidden="true" />
           <h2>{success}</h2>
+          {member && (
+            <p>
+              {done.year} · {done.people} {done.people === 1 ? 'person' : 'people'}
+            </p>
+          )}
           <p>{message}</p>
           {done.memberId && <MemberReceipt memberId={done.memberId} />}
           <button ref={receipt} className="button button-green" onClick={onDismiss}>
@@ -121,24 +129,7 @@ export default function Registration({ kind, selected, events, onDismiss, email 
                   setLooking={setLooking}
                 />
               )}
-              {member && (
-                <>
-                  <p className="wide">
-                    Apply for a {stLouisDate().slice(0, 4)} family membership or join for life. Have your
-                    payment reference ready.
-                  </p>
-                  <label className="wide">
-                    Membership type
-                    <select name="plan" required>
-                      {Object.entries(plans).map(([value, text]) => (
-                        <option key={value} value={value}>
-                          {text}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </>
-              )}
+              {member && <MembershipPlan plan={plan} onChange={setPlan} />}
               {!member && (
                 <label className="wide">
                   {pledge ? 'Direct my pledge to' : 'Event'}
@@ -257,10 +248,12 @@ export default function Registration({ kind, selected, events, onDismiss, email 
                     maxLength={25}
                   />
                 </label>
+                {member && <AgeGender />}
                 {member && <Address />}
               </div>
               {member && (
                 <>
+                  <FamilyMembers enabled={plan === 'family_annual'} />
                   <label className="wide">
                     Payment transaction ID (required)
                     <input

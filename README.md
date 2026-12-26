@@ -28,6 +28,8 @@ See the [database and API guide](database/README.md) for endpoint behavior, admi
 
 ## Member ID and public forms
 
+Choose **Family Annual** for up to four people including the applicant, or **Single Annual** for the applicant alone. The membership year follows the current calendar year in St. Louis. Enter age in whole years and choose a gender for everyone included. Use 0 for infants under one. Family details appear in admin review. The registration issues one Member ID to the primary contact.
+
 Enter a payment transaction ID to apply for membership. Open the optional address section to include a mailing address. The receipt shows a private Member ID once. Copy the entire value and keep it private. The ID supports autofill while the application is pending. Approval and payment verification are separate decisions.
 
 Enter contact details directly on the membership application. On RSVP, volunteer and contribution forms, use **GET** with a Member ID to fill the contact fields. **Clear** returns to manual entry. The transaction ID and event-specific answers must be entered for each new submission.
@@ -37,7 +39,7 @@ An administrator can replace a lost code from **Members → Approved → Replace
 ## Before publication
 
 - **Team.** Confirm the names of the 13 founding trustees, the six Executive Committee roles and permission to publish headshots.
-- **Membership.** The prior site listed a $50 annual family rate and left life membership pricing pending. Rates and benefits are deliberately absent from this design. Confirm availability, dues, eligibility and benefits before adding them. Forms save registrations, RSVPs, volunteer selections and pledges. Follow-up is manual. No payment processor or email delivery service is connected.
+- **Membership.** Rates and benefits are deliberately absent from this design. Confirm availability, dues, eligibility and benefits before adding them. Forms save registrations, RSVPs, volunteer selections and pledges. Follow-up is manual. No payment processor or email delivery service is connected.
 - **Events.** No upcoming date was confirmed during review. Keep the list empty until TAGS approves an announcement. A festival’s usual season or statehood anniversary is not a local event booking.
 - **Contact and public links.** The [existing site](https://tagsstl.org/) listed `tags.stl@gmail.com` in both its contact area and footer. Confirm that someone still monitors the inbox. The social destinations on the existing site also appeared on the [Telugu Association of Saint Louis website](https://stltelugu.org/). Add profiles only after confirming they belong to TAGS.
 - **Images.** Verify permission to use the crest and the two supplied community photos, including any needed participant consent. Check the third-party credits and usage terms below. Review Telugu spelling and caption context with a TAGS representative.

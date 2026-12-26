@@ -134,10 +134,14 @@ export async function saveEvent(db, body, id) {
 }
 
 export async function membershipList(db) {
-  return (
+  const rows = (
     await query(
       db,
       `SELECT m.id, m.membership_type AS plan, m.membership_year AS year,
+      m.applicant_age AS age, m.applicant_gender AS gender,
+      (SELECT json_group_array(json_object('firstName',f.first_name,'lastName',f.last_name,
+        'age',f.age,'gender',f.gender) ORDER BY f.position)
+        FROM membership_family_members f WHERE f.membership_id=m.id) AS familyMembers,
       m.status, m.comments, u.first_name AS firstName,u.last_name AS lastName,u.email,u.phone,
       c.member_ref AS memberRef, m.payment_transaction_id AS transactionId,
       a.street1,a.street2,a.city,a.county,a.state,a.zip,a.country
@@ -147,6 +151,7 @@ export async function membershipList(db) {
     ORDER BY m.status='pending' DESC, m.id DESC LIMIT 200`,
     ).all()
   ).results
+  return rows.map((row) => ({ ...row, familyMembers: JSON.parse(row.familyMembers) }))
 }
 
 export async function review(db, id, status, adminId) {

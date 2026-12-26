@@ -13,7 +13,6 @@ export async function api(path, method = 'GET', data) {
   return result
 }
 
-export const plans = { family_annual: 'Family annual', life: 'Life membership' }
 export function clockTime(time) {
   if (!/^\d\d:\d\d$/.test(time)) return time
   const [h, m] = time.split(':')

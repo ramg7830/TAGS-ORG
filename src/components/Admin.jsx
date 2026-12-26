@@ -13,7 +13,8 @@ import {
   ClipboardList,
 } from 'lucide-react'
 import { Brand } from './Header'
-import { api, plans, clockTime } from '../api'
+import { api, clockTime } from '../api'
+import { plans } from '../content/membership'
 import { eventDateLabel, stLouisDate } from '../content/events'
 import { trustees } from '../content/organization'
 
@@ -88,8 +89,23 @@ function Applications({ items, save, busy }) {
               {m.firstName} {m.lastName}
             </strong>
             <p>
-              {plans[m.plan]} · {m.year}
+              {m.plan === 'life' ? 'Life membership' : plans[m.plan]} · {m.year}
             </p>
+            {m.age != null && (
+              <p>
+                Age {m.age} · {m.gender}
+              </p>
+            )}
+            {m.familyMembers.length > 0 && (
+              <div className="review-family">
+                <b>Family members</b>
+                {m.familyMembers.map((relative, i) => (
+                  <p key={i}>
+                    {relative.firstName} {relative.lastName} · Age {relative.age} · {relative.gender}
+                  </p>
+                ))}
+              </div>
+            )}
             <a href={'mailto:' + m.email}>{m.email}</a> · {m.phone}
             <p>Member ID · {m.memberRef}</p>
             <p>Payment transaction ID · {m.transactionId || 'Not provided on original application'}</p>

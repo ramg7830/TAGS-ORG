@@ -1,6 +1,6 @@
 # TAGS database design
 
-[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Example records and reports](example.sql)
+[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Annual memberships](migrations/0004_annual_memberships.sql) · [Example records and reports](example.sql)
 
 Use one profile per person and one event per dated celebration. For example, a person can volunteer for two Bathukamma groups, give twice, and RSVP for four people. That adds **one volunteer, four attendees, and the sum of both gifts** to the event report.
 
@@ -24,6 +24,7 @@ erDiagram
     users ||--o{ memberships : holds
     users ||--o| member_cards : identifies
     addresses |o--o{ memberships : records
+    memberships ||--o{ membership_family_members : covers
     memberships ||--o{ membership_payments : receives
     event_types ||--o{ events : categorizes
     events ||--o{ event_volunteer_groups : organizes
@@ -79,7 +80,7 @@ Use the [Worker entry point](../worker/index.js) for route definitions. Only the
 | Route | Purpose |
 | --- | --- |
 | GET /api/community | Published events from today onward, open groups and current public offices |
-| POST /api/memberships | A pending application needs a transactionId. An optional address object holds street1, street2, city, county, state, zip and country. Approval assigns Member. Unset dues remain unpaid. |
+| POST /api/memberships | Supply plan (`family_annual` or `single_annual`), age, gender and transactionId with the primary contact. The API sets the St. Louis year and rejects a stale year. Family Annual accepts up to three additional `familyMembers` with firstName, lastName, age and gender. An optional address object holds street1, street2, city, county, state, zip and country. Approval assigns Member. Unset dues remain unpaid. |
 | POST /api/member-lookup | Supply memberId and kind. Returns the contact for a verified full code. The API supports address lookup for kind=memberships. The registration screen uses manual entry and does not call this endpoint. |
 | POST /api/admin/memberships/:id/reissue | Replace the private autofill code for a verified applicant after approval. The admin receives the new full value once. |
 | POST /api/rsvps | First RSVP per matching contact and open event, including 1–100 guests and an optional Bathukamma answer |
@@ -106,11 +107,11 @@ The public forms match guest records by a normalized combination of first name, 
 ## Business rules to confirm
 
 - **Participation** — A guest can have a profile without a login or membership. People may share phone numbers and email addresses. Reuse a confirmed user ID for repeat visits. Reports show current contact details, so an edit applies to past rosters too.
-- **Membership coverage** — Family Annual covers one calendar year under a primary contact. Life Member starts in the recorded year and continues indefinitely. The design tracks the purchaser only. A separate list of covered relatives would require another link table. A person may upgrade to Life during an annual term. Count distinct users when reporting active holders.
+- **Membership coverage** — Single Annual covers the primary contact. Family Annual can include up to three additional people in `membership_family_members`. Age (0–125, in whole years) and gender are snapshots for this application. The API keeps these details out of public autofill. The primary contact holds the Member ID. The annual plans share one registration limit per contact per year. Historical Life memberships retain their original coverage.
 - **Money** — Store USD in whole cents, so $50 is `5000`. Set the fee on each membership to preserve historical pricing. Use a unique receipt number for offline payments. A settled payment counts toward dues. Pending, failed and fully refunded transactions count as zero. For a partial refund, the model would need an additional refund amount or refund record.
 - **Membership state** — An unspecified fee remains unpaid. A balance is paid once settled funds cover a specified fee, including an explicit zero fee. Active means approved, paid and within the covered year or lifetime term. A cancellation ends coverage independently of payment status. Each user can have one uncancelled annual membership per year and one uncancelled lifetime membership.
 - **RSVP** — The count includes the respondent. Zero means declined. Bringing Bathukamma is 1 for yes, 0 for no and NULL for unanswered or inapplicable. A declined RSVP cannot answer yes.
-- **Dates** — Use YYYY-MM-DD local event dates. SQLite's current date defaults to UTC for age, membership year and receipt date. Pass an explicit receipt date and calculate today's date in the API for St. Louis reporting at midnight or year-end.
+- **Dates** — Use YYYY-MM-DD local event dates. The membership year rolls over at St. Louis midnight. The summary uses UTC−6 because January 1 is in standard time. SQLite uses UTC for age from DOB and receipt dates. Pass an explicit receipt date and calculate today's date in the API for St. Louis reporting at midnight or year-end.
 
 ## Try the design
 

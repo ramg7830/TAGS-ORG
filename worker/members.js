@@ -1,3 +1,4 @@
+import { genders, householdLimit, maxAge, plans } from '../src/content/membership.js'
 import { digest, field, hex, query, requireThat } from './common.js'
 
 // The GET button sends the private ID in a POST body, never in a URL.
@@ -62,8 +63,48 @@ function addressFields(input) {
   return [street1, street2, city, county, state, zip, country]
 }
 
+function demographics(person) {
+  const { age, gender } = person
+  requireThat(
+    (typeof age === 'number' || (typeof age === 'string' && /^\d{1,3}$/.test(age))) &&
+      Number.isInteger(Number(age)) &&
+      Number(age) >= 0 &&
+      Number(age) <= maxAge,
+    `Enter an age in whole years from 0 to ${maxAge}.`,
+  )
+  requireThat(genders.includes(gender), 'Select a gender for each person.')
+  return { age: Number(age), gender }
+}
+
+function familyMembers({ plan, familyMembers = [] }) {
+  requireThat(typeof plan === 'string' && Object.hasOwn(plans, plan), 'Choose an annual membership plan.')
+  requireThat(
+    Array.isArray(familyMembers) && familyMembers.length < householdLimit,
+    `Include no more than ${householdLimit} people, counting yourself.`,
+  )
+  requireThat(plan === 'family_annual' || !familyMembers.length, 'Additional members require Family Annual.')
+  return familyMembers.map((relative) => {
+    requireThat(
+      relative && typeof relative === 'object' && !Array.isArray(relative),
+      'Check family member details.',
+    )
+    return {
+      firstName: field(relative.firstName, 'family member first name', 60),
+      lastName: field(relative.lastName, 'family member last name', 60),
+      ...demographics(relative),
+    }
+  })
+}
+
 export async function apply(db, body, person, key, contactQueries, today, comments) {
-  requireThat(['family_annual', 'life'].includes(body.plan), 'Choose a membership plan.')
+  const family = familyMembers(body)
+  const { age, gender } = demographics(body)
+  const year = Number(today.slice(0, 4))
+  requireThat(
+    body.year === undefined || String(body.year) === String(year),
+    'The registration year has changed. Reopen the form and try again.',
+    409,
+  )
   const transactionId = field(body.transactionId, 'payment transaction ID', 128)
   requireThat(!/[\x00-\x1f\x7f]/.test(transactionId), 'Check payment transaction ID.')
   const address = addressFields(body.address)
@@ -87,14 +128,30 @@ export async function apply(db, body, person, key, contactQueries, today, commen
       query(
         db,
         `INSERT INTO memberships(user_id,membership_type,membership_year,comments,submitted_at,
-          payment_transaction_id,address_id,linked_member) VALUES (${person},?,?,?,unixepoch(),?,${addressId},?)`,
+          payment_transaction_id,address_id,linked_member,applicant_age,applicant_gender)
+          VALUES (${person},?,?,?,unixepoch(),?,${addressId},?,?,?)`,
         key,
         body.plan,
-        Number(today.slice(0, 4)),
+        year,
         comments,
         transactionId,
         ref,
         Number(!!body.memberId?.trim()),
+        age,
+        gender,
+      ),
+      ...family.map((relative, i) =>
+        query(
+          db,
+          `INSERT INTO membership_family_members(membership_id,position,first_name,last_name,age,gender)
+          VALUES ((SELECT id FROM memberships WHERE payment_transaction_id=? AND status<>'cancelled'),?,?,?,?,?)`,
+          transactionId,
+          i + 2,
+          relative.firstName,
+          relative.lastName,
+          relative.age,
+          relative.gender,
+        ),
       ),
       query(
         db,
@@ -106,7 +163,9 @@ export async function apply(db, body, person, key, contactQueries, today, commen
       ),
     ])
     const issued = results.at(-1).results[0]
-    return issued ? { memberId: issued.member_ref + '.' + secret } : {}
+    const receipt = { year, people: 1 + family.length }
+    if (issued) receipt.memberId = issued.member_ref + '.' + secret
+    return receipt
   } catch (e) {
     if (/UNIQUE constraint failed: memberships\./i.test(e.message)) {
       requireThat(
