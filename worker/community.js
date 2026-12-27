@@ -1,4 +1,4 @@
-import { validDeclineReason } from '../src/content/membership.js'
+import { approvalReason, validDeclineReason } from '../src/content/membership.js'
 import { retryWindow } from './membership-email.js'
 import { decodePortrait } from './portraits.js'
 import { apply, lookup, matchMember } from './members.js'
@@ -202,7 +202,8 @@ export async function membershipList(db) {
         WHEN q.next_attempt_at IS NULL OR q.created_at<=unixepoch()-? THEN 'failed'
         WHEN q.next_attempt_at<=unixepoch() THEN 'queued' ELSE 'processing' END)
         FROM membership_emails q WHERE q.membership_id=m.id) AS emails,
-      m.status, m.comments, m.decline_reason AS declineReason, u.first_name AS firstName,u.last_name AS lastName,u.email,u.phone,
+      m.status, m.comments, m.approval_reason AS approvalReason, m.decline_reason AS declineReason,
+      u.first_name AS firstName,u.last_name AS lastName,u.email,u.phone,
       c.member_ref AS memberRef, m.payment_transaction_id AS transactionId,
       a.street1,a.street2,a.city,a.county,a.state,a.zip,a.country
     FROM memberships m JOIN users u ON m.user_id=u.id
@@ -226,10 +227,11 @@ export async function review(db, id, { status, declineReason }, adminId) {
     requireThat(validDeclineReason(declineReason), 'Enter a decline reason of up to 500 characters.')
   const changed = await query(
     db,
-    `UPDATE memberships SET status=?,reviewed_by=?,decline_reason=?,reviewed_at=unixepoch()
+    `UPDATE memberships SET status=?,reviewed_by=?,approval_reason=?,decline_reason=?,reviewed_at=unixepoch()
     WHERE id=? AND status='pending' RETURNING id`,
     status,
     adminId,
+    declining ? null : approvalReason,
     declining ? declineReason.trim() : null,
     id,
   ).first()

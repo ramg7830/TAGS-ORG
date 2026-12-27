@@ -15,7 +15,13 @@ import {
 } from 'lucide-react'
 import { Brand } from './Header'
 import { api, clockTime } from '../api'
-import { declineReasonLimit, formatDues, plans, validDeclineReason } from '../content/membership'
+import {
+  approvalReason,
+  declineReasonLimit,
+  formatDues,
+  plans,
+  validDeclineReason,
+} from '../content/membership'
 import { adminEventsByYear, eventDateLabel, stLouisDate } from '../content/events'
 import Trustees from './Trustees'
 
@@ -65,51 +71,74 @@ const emailLabels = {
   decline_alert: 'TAGS decline alert',
 }
 
-function DeclineForm({ member, busy, save, cancel }) {
+function DecisionForm({ member, status, busy, save, cancel }) {
+  const declining = status === 'cancelled'
   const [reason, setReason] = useState('')
+  const disabled = busy || (declining && !validDeclineReason(reason))
   function submit(event) {
     event.preventDefault()
-    if (busy || !validDeclineReason(reason)) return
+    if (disabled) return
     save(
       'memberships/' + member.id,
       'PATCH',
-      { status: 'cancelled', declineReason: reason.trim() },
-      'Application declined. Both email notices were queued.',
+      declining ? { status, declineReason: reason.trim() } : { status },
+      declining ? 'Application declined. Both email notices were queued.' : 'Application approved.',
       cancel,
     )
   }
   return (
     <form
-      className="tags-form decline-form"
+      className="tags-form decision-form"
       onSubmit={submit}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && !busy) cancel()
       }}
     >
-      <label className="wide">
-        Decline reason (required)
-        <textarea
-          autoFocus
-          required
-          name="declineReason"
-          aria-describedby="decline-help"
-          rows={3}
-          maxLength={declineReasonLimit}
-          value={reason}
-          disabled={busy}
-          onChange={(event) => setReason(event.target.value)}
-        />
-      </label>
-      <p className="wide" id="decline-help">
-        {member.firstName} {member.lastName} and TAGS will receive this reason by email. Leave out private
-        notes and payment details.
-      </p>
+      {declining ? (
+        <>
+          <label className="wide">
+            Decline reason (required)
+            <textarea
+              autoFocus
+              required
+              name="declineReason"
+              aria-describedby="decline-help"
+              rows={3}
+              maxLength={declineReasonLimit}
+              value={reason}
+              disabled={busy}
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </label>
+          <p className="wide" id="decline-help">
+            {member.firstName} {member.lastName} and TAGS will receive this reason by email. Leave out private
+            notes and payment details.
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="wide">
+            Approval reason · <strong>{approvalReason}</strong>
+          </p>
+          <p className="wide">
+            Confirm that TAGS received{' '}
+            {member.amountDueCents != null ? formatDues(member.amountDueCents) : 'the membership fee'} for{' '}
+            {member.firstName} {member.lastName}. Both the member and TAGS will receive this reason by email.
+          </p>
+        </>
+      )}
       <div className="wide record-actions">
-        <button type="button" className="button secondary" disabled={busy} onClick={cancel}>
+        <button
+          type="button"
+          autoFocus={!declining}
+          className="button secondary"
+          disabled={busy}
+          onClick={cancel}
+        >
           Cancel
         </button>
-        <button className="button remove-confirm" disabled={busy || !validDeclineReason(reason)}>
-          Confirm decline
+        <button className={declining ? 'button remove-confirm' : 'button button-green'} disabled={disabled}>
+          {declining ? 'Confirm decline' : 'Confirm approval'}
         </button>
       </div>
     </form>
@@ -118,7 +147,7 @@ function DeclineForm({ member, busy, save, cancel }) {
 
 function Applications({ items, save, busy, emailConfigured }) {
   const [status, setStatus] = useState('pending')
-  const [declining, setDeclining] = useState(null)
+  const [decision, setDecision] = useState(null)
   const [replacement, setReplacement] = useState(null)
   const filtered = items.filter((item) => item.status === status)
   return (
@@ -129,7 +158,7 @@ function Applications({ items, save, busy, emailConfigured }) {
           aria-label="Filter applications"
           value={status}
           onChange={(e) => {
-            setDeclining(null)
+            setDecision(null)
             setStatus(e.target.value)
           }}
         >
@@ -224,6 +253,11 @@ function Applications({ items, save, busy, emailConfigured }) {
               </p>
             )}
             {m.comments && <p>{m.comments}</p>}
+            {m.approvalReason && (
+              <p>
+                <b>Approval reason</b> · {m.approvalReason}
+              </p>
+            )}
             {m.declineReason && (
               <p className="decline-note">
                 <b>Decline reason</b>
@@ -251,20 +285,28 @@ function Applications({ items, save, busy, emailConfigured }) {
               Replace autofill code
             </button>
           )}
-          {status === 'pending' && declining === m.id && (
-            <DeclineForm member={m} busy={busy} save={save} cancel={() => setDeclining(null)} />
+          {status === 'pending' && decision?.id === m.id && (
+            <DecisionForm
+              status={decision.status}
+              member={m}
+              busy={busy}
+              save={save}
+              cancel={() => setDecision(null)}
+            />
           )}
-          {status === 'pending' && declining !== m.id && (
+          {status === 'pending' && decision?.id !== m.id && (
             <div className="record-actions">
-              <button className="button secondary" disabled={busy} onClick={() => setDeclining(m.id)}>
+              <button
+                className="button secondary"
+                disabled={busy}
+                onClick={() => setDecision({ id: m.id, status: 'cancelled' })}
+              >
                 Decline
               </button>
               <button
                 className="button button-green"
                 disabled={busy}
-                onClick={() =>
-                  save('memberships/' + m.id, 'PATCH', { status: 'approved' }, 'Application approved.')
-                }
+                onClick={() => setDecision({ id: m.id, status: 'approved' })}
               >
                 <Check size={16} /> Approve
               </button>

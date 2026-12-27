@@ -245,7 +245,7 @@
   padding: 21px 0;
   border-top: 1px solid var(--line);
 }
-.decline-form {
+.decision-form {
   flex: 1 0 100%;
   margin-top: 4px;
   padding: 16px;
@@ -254,11 +254,11 @@
   background: var(--cream);
   gap: 10px;
 }
-.decline-form .button {
+.decision-form .button {
   padding: 10px 14px;
   font-size: 0.92rem;
 }
-.admin-panel:not([aria-busy='true']) .decline-form .button:disabled {
+.admin-panel:not([aria-busy='true']) .decision-form .button:disabled {
   cursor: default;
 }
 .decline-note {

@@ -40,7 +40,11 @@ An administrator can replace a lost code from **Members → Approved → Replace
 
 ## Membership email setup
 
-New applications queue a receipt for the applicant and a review alert for `tags.stl@gmail.com`. Approving a pending application queues a confirmation for the member and a separate alert for `tags.stl@gmail.com`. The alert identifies the member and the approving admin’s account name, login email and approval time in St. Louis. Use individual administrator accounts to distinguish reviewers. To decline a pending application, choose **Decline**, enter a reason of up to 500 characters, and choose **Confirm decline**. Both the applicant and TAGS receive the reason. Include only information you want the applicant to read. The TAGS alert also identifies the reviewing account, the member and the decision time. View the saved reason under **Members → Declined**. Payment verification stays separate.
+New applications queue a receipt for the applicant and a review alert for `tags.stl@gmail.com`.
+
+After verifying the Zelle payment, select **Approve**, check the fee and applicant, then select **Confirm approval**. This records **Amount Received** under **Members → Approved**. Both the member confirmation and the alert to `tags.stl@gmail.com` include this reason. Earlier approvals stay unchanged. The approval does not create a payment transaction. The alert identifies the member and the approving admin’s account name, login email and approval time in St. Louis. Use individual administrator accounts to distinguish reviewers.
+
+To decline a pending application, choose **Decline**, enter a reason of up to 500 characters, and choose **Confirm decline**. Both the applicant and TAGS receive the reason. Include only information you want the applicant to read. The TAGS alert also identifies the reviewing account, the member and the decision time. View the saved reason under **Members → Declined**.
 
 1. Add `telanganastl.org` in [Resend Domains](https://resend.com/domains). Publish the sending records Resend supplies in Cloudflare DNS and wait for verification. Keep existing inbound mail routing intact. The sender is `TAGS Membership <membership@telanganastl.org>`. Replies go to the TAGS Gmail inbox.
 2. Create a [Resend API key](https://resend.com/api-keys) with sending access limited to that domain. Save it as the `RESEND_API_KEY` repository secret in [GitHub Actions](https://github.com/ramg7830/TAGS-ORG/settings/secrets/actions). Keep keys out of source files and the frontend.

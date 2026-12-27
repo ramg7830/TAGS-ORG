@@ -356,13 +356,20 @@ test('registration and approval each send separate member and TAGS emails', asyn
   await call('memberships', 'POST', body, 409)
   await call('admin/memberships/1', 'PATCH', { status: 'approved' }, 401)
   await login()
-  await call('admin/memberships/1', 'PATCH', { status: 'approved', email: 'unrelated@example.org' })
+  await call('admin/memberships/1', 'PATCH', {
+    status: 'approved',
+    approvalReason: 'Unverified',
+    email: 'unrelated@example.org',
+  })
   await flush()
   await call('admin/memberships/1', 'PATCH', { status: 'approved' }, 409)
   await worker.scheduled({}, env)
   assert.equal(messages.length, 4)
   assert.deepEqual(messages[2].body.to, [person.email])
   assert.match(messages[2].body.subject, /confirmed/)
+  for (const mail of messages.slice(0, 2)) assert.doesNotMatch(mail.body.text, /Amount Received/)
+  for (const mail of messages.slice(2)) assert.match(mail.body.text, /^Approval reason: Amount Received$/m)
+  assert.equal(db.prepare('SELECT count(*) n FROM membership_payments').get().n, 0)
   assert.deepEqual(messages[3].body.to, [contact])
   assert.match(messages[3].body.subject, /membership approved/i)
   assert.match(messages[3].body.text, /Anu Rao/)
@@ -391,6 +398,8 @@ test('registration and approval each send separate member and TAGS emails', asyn
   }
   const data = await call('admin/dashboard')
   assert.equal(data.emailConfigured, true)
+  assert.equal(data.memberships[0].approvalReason, 'Amount Received')
+  assert.equal(data.memberships[0].declineReason, null)
   assert.deepEqual(data.memberships[0].emails, {
     receipt: 'accepted',
     review: 'accepted',
@@ -452,6 +461,8 @@ test('upgrading the email queue preserves previous jobs without retroactive appr
     UPDATE memberships SET status='cancelled',reviewed_by=1,reviewed_at=unixepoch() WHERE id=2;`)
   const beforeDeclines = db.prepare('SELECT * FROM membership_emails ORDER BY id').all()
   db.exec(readFileSync('database/migrations/0011_decline_notifications.sql', 'utf8'))
+  db.exec(readFileSync('database/migrations/0012_approval_reason.sql', 'utf8'))
+  assert.equal(db.prepare('SELECT approval_reason FROM memberships WHERE id=1').get().approval_reason, null)
   assert.deepEqual(db.prepare('SELECT * FROM membership_emails ORDER BY id').all(), beforeDeclines)
   assert.equal(db.prepare('SELECT decline_reason FROM memberships WHERE id=2').get().decline_reason, null)
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
@@ -528,6 +539,7 @@ test('declines require a member-facing reason and notify only the member and TAG
   assert(alert.text.includes(memberId.split('.')[0]))
   for (const mail of [member, alert]) {
     assert.match(mail.subject, /declined/i)
+    assert.doesNotMatch(mail.text, /Amount Received/)
     assert(mail.text.includes(reason))
     assert(mail.text.includes(year + ' Family Annual'))
     for (const value of [
@@ -540,6 +552,7 @@ test('declines require a member-facing reason and notify only the member and TAG
   }
   const [row] = (await call('admin/dashboard')).memberships
   assert.equal(row.declineReason, reason)
+  assert.equal(row.approvalReason, null)
   assert.equal(row.status, 'cancelled')
   assert.deepEqual(row.emails, {
     receipt: 'accepted',

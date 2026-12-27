@@ -14,6 +14,7 @@ export const genders = ['Female', 'Male', 'Non-binary', 'Other', 'Prefer not to 
 export const maxAge = 125
 export const householdLimit = 4
 
+export const approvalReason = 'Amount Received'
 export const declineReasonLimit = 500
 
 export function validDeclineReason(value) {

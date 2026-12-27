@@ -9,6 +9,7 @@ function message(row) {
   const plan = plans[row.plan] || 'Life membership'
   const membership = `${row.year} ${plan}`
   const reference = row.member_ref ? `\nMember ID: ${row.member_ref}` : ''
+  const approval = row.approval_reason ? `\nApproval reason: ${row.approval_reason}` : ''
   const contact = organization.email
   const signature = `\n\n${organization.name}\n${contact}`
   const base = { from: sender, reply_to: contact }
@@ -38,7 +39,7 @@ function message(row) {
         `${decision} on ${reviewed}`,
         '',
         `Member: ${name}${reference}`,
-        `Membership: ${membership}`,
+        `Membership: ${membership}${approval}`,
         ...(declined ? ['', 'Reason shared with the applicant', row.decline_reason] : []),
       ].join('\n'),
     }
@@ -62,7 +63,7 @@ function message(row) {
       ...base,
       to,
       subject: `Your ${row.year} TAGS membership is confirmed`,
-      text: `Welcome to TAGS!\n\nYour ${membership} membership has been approved.${reference}\n\nUse your Member ID when signing up for events, volunteering or making a contribution. We look forward to seeing you!\n\nhttps://telanganastl.org/${signature}`,
+      text: `Welcome to TAGS!\n\nYour ${membership} membership has been approved.${reference}${approval}\n\nUse your Member ID when signing up for events, volunteering or making a contribution. We look forward to seeing you!\n\nhttps://telanganastl.org/${signature}`,
     }
   }
   return {
@@ -140,7 +141,7 @@ export async function deliverMembershipEmails(env, membershipId) {
   const { results } = await query(
     db,
     `SELECT q.id,q.kind,q.send_key,q.created_at,q.approver_name AS reviewer_name,
-    q.approver_email AS reviewer_email,m.decline_reason,
+    q.approver_email AS reviewer_email,m.approval_reason,m.decline_reason,
     u.first_name || ' ' || u.last_name AS member_name,m.membership_type AS plan,
     m.membership_year AS year,u.email,c.member_ref
     FROM membership_emails q JOIN memberships m ON m.id=q.membership_id
