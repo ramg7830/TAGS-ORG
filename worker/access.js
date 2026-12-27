@@ -1,6 +1,7 @@
 import { actions, features, allPermissions, allowed } from '../src/content/permissions.js'
 import { portraitUrl } from './portraits.js'
-import { query, requireThat, field, emailOf, digest, hex, numberOf } from './common.js'
+import { emailSignInKey } from './signin-email.js'
+import { query, requireThat, field, emailOf, numberOf } from './common.js'
 
 export const adminIds = `SELECT user_id FROM user_roles JOIN roles ON roles.id=role_id WHERE roles.name='Admin'`
 export const portalIds = `${adminIds} UNION SELECT user_id FROM staff_access WHERE permissions<>'{}'`
@@ -44,11 +45,6 @@ function validate(value) {
   return JSON.stringify(value)
 }
 
-async function credential() {
-  const key = hex(crypto.getRandomValues(new Uint8Array(32)))
-  return { key, hash: 'key-v1:' + hex(await digest(key)) }
-}
-
 export async function listAccounts(db) {
   const { results } = await query(
     db,
@@ -83,7 +79,8 @@ export async function linkPortrait(db, id, body) {
   return { ok: true }
 }
 
-export async function createAccount(db, body, admin) {
+export async function createAccount(env, body, admin) {
+  const db = env.DB
   const permissions = validate(body.permissions)
   requireThat(permissions !== '{}', 'Select at least one permission.')
   const first = field(body.firstName, 'first name', 80)
@@ -100,7 +97,9 @@ export async function createAccount(db, body, admin) {
             (first + ' ' + last).normalize('NFC').replace(/\s+/g, ' ').toLowerCase(),
           ).first()
         )?.id ?? null)
-  const { key, hash } = await credential()
+  const existing = await query(db, 'SELECT 1 FROM user_accounts WHERE login_email=?', email).first()
+  requireThat(!existing, 'That email already has a sign-in.', 409)
+  const hash = await emailSignInKey(env, email, { preview: body.localPreview === true })
   // Create a separate identity. Never attach a credential to an unverified public registration.
   const [, , created] = await db.batch([
     query(
@@ -132,37 +131,66 @@ export async function createAccount(db, body, admin) {
     ),
   ])
   requireThat(created.results.length, 'That email already has a sign-in.', 409)
-  return { id: created.results[0].id, key }
+  return { id: created.results[0].id, emailAccepted: true }
 }
 
-export async function changeAccount(db, id, body, admin, rotate) {
-  const revision = numberOf(body.revision)
-  const next = rotate ? await credential() : null
-  const where = `user_id=? AND revision=? AND user_id NOT IN (${adminIds})`
-  const update = query(
+const staffWhere = `user_id=? AND revision=? AND user_id NOT IN (${adminIds})`
+const changedMessage = 'Account unavailable or changed. Refresh and try again.'
+
+export async function changeAccount(db, id, body, admin) {
+  const result = await query(
     db,
-    `UPDATE staff_access SET permissions=coalesce(?,permissions),revision=revision+1,
-    updated_at=unixepoch(),updated_by=? WHERE ${where} RETURNING user_id`,
-    rotate ? null : validate(body.permissions),
+    `UPDATE staff_access SET permissions=?,revision=revision+1,
+    updated_at=unixepoch(),updated_by=? WHERE ${staffWhere} RETURNING user_id`,
+    validate(body.permissions),
     admin,
     id,
+    numberOf(body.revision),
+  ).first()
+  requireThat(result, changedMessage, 409)
+  return { ok: true }
+}
+
+export async function replaceKey(env, id, body, admin) {
+  const db = env.DB
+  const revision = numberOf(body.revision)
+  const account = await query(
+    db,
+    `SELECT login_email FROM user_accounts WHERE disabled_at IS NULL
+    AND user_id IN (SELECT user_id FROM staff_access WHERE ${staffWhere})`,
+    id,
     revision,
-  )
-  const result = await db.batch([
-    ...(rotate
-      ? [
-          query(
-            db,
-            `UPDATE user_accounts SET password_hash=? WHERE user_id IN
-      (SELECT user_id FROM staff_access WHERE ${where})`,
-            next.hash,
-            id,
-            revision,
-          ),
-        ]
-      : []),
-    update,
+  ).first()
+  requireThat(account, changedMessage, 409)
+  const hash = await emailSignInKey(env, account.login_email, {
+    preview: body.localPreview === true,
+    replacement: true,
+  })
+  // Recheck the recipient and revision after the network call, inside the same transaction.
+  const [updated] = await db.batch([
+    query(
+      db,
+      `UPDATE user_accounts SET password_hash=? WHERE login_email=? AND disabled_at IS NULL
+      AND user_id IN (SELECT user_id FROM staff_access WHERE ${staffWhere}) RETURNING user_id`,
+      hash,
+      account.login_email,
+      id,
+      revision,
+    ),
+    query(
+      db,
+      `UPDATE staff_access SET revision=revision+1,updated_at=unixepoch(),updated_by=?
+      WHERE user_id=? AND EXISTS(SELECT 1 FROM user_accounts WHERE user_id=? AND password_hash=?)`,
+      admin,
+      id,
+      id,
+      hash,
+    ),
   ])
-  requireThat(result.at(-1).results.length, 'Account unavailable or changed. Refresh and try again.', 409)
-  return rotate ? { key: next.key } : { ok: true }
+  requireThat(
+    updated.results.length,
+    'Account changed. The emailed key was not activated. Refresh and try again.',
+    409,
+  )
+  return { ok: true, emailAccepted: true }
 }

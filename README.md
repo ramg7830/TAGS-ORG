@@ -28,7 +28,9 @@ See the [database and API guide](database/README.md) for endpoint behavior, admi
 
 ## Staff sign-ins and permissions
 
-Existing admins retain full access. Under **Admin login → User access → Add user**, verify the person’s name and email, select permissions and choose **Create sign-in**. Save the generated key immediately and share it privately with the verified person. It is displayed once. No invitation email is sent. Staff use the same login page as administrators.
+Existing admins retain full access. Under **Admin login → User access → Add user**, verify the person’s name and email, select permissions and choose **Create sign-in and email key**. TAGS sends the key directly to the user’s sign-in address through Resend. Admins see the email acceptance status only. Staff use the same login page as administrators.
+
+Key emails require `RESEND_API_KEY` in the running Worker. A configured local preview also sends real emails, with keys valid only in the preview. A missing secret, rejection or timeout leaves the account unchanged. Provider acceptance does not confirm inbox delivery. If the message never arrives, verify the address and use **Email replacement key**. Keys cannot be retrieved from the dashboard.
 
 Choose **Trustee profile** when adding staff to fill in their name and use their existing photo in the header. With **Match by full name**, an exact match to an active trustee links the sign-in automatically. For existing staff, choose **User access → Header photo** and select **Save photo link** to correct the match or switch to the profile icon. The shared TAGS admin keeps its icon. A missing photo also shows the icon.
 
@@ -42,7 +44,7 @@ Select permissions separately for each feature. Selecting all three gives full a
 | Executives Committee | View current roles | Assign or replace an officer | Clear an assignment |
 | Trustees | View trustees | Add a trustee. Updating photos from the list also needs access to that list. | Remove photos or trustees. Removing an officer also needs committee DELETE. |
 
-Only admins manage access. Use **Edit access** to update permissions. Clear all boxes and choose **Revoke access** to prevent further sign-ins. **Replace key** invalidates the old key. Changes revoke existing sessions. Rotate the key before restoring access if the previous key should no longer work.
+Only admins manage access. Use **Edit access** to update permissions. Clear all boxes and choose **Revoke access** to prevent further sign-ins. **Email replacement key** sends a new key to the saved sign-in address and invalidates the old key after the provider accepts the email. Changes revoke existing sessions. Rotate the key before restoring access if the previous key should no longer work.
 
 ## Member ID and public forms
 

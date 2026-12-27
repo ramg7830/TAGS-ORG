@@ -7,7 +7,7 @@ if [[ -e .dev.vars || -L .dev.vars ]]; then
   echo 'Existing .dev.vars kept. Edit RESEND_API_KEY in that file and restart Wrangler.' >&2
   exit 1
 fi
-echo 'This enables real membership emails for this local preview.'
+echo 'This enables real membership and staff sign-in emails for this local preview.'
 IFS= read -r -s -p 'Paste a sending-only Resend API key, then press Return. Input is hidden. ' key
 printf '\n'
 if [[ ! "$key" =~ ^re_[a-zA-Z0-9_-]{16,}$ ]]; then

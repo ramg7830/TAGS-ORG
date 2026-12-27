@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, Copy, KeyRound, ShieldCheck, UserPlus } from 'lucide-react'
+import { ShieldCheck, UserPlus } from 'lucide-react'
 import { actions, features, allowed } from '../content/permissions'
 import { Portrait } from './Team'
 import { api } from '../api'
@@ -71,40 +71,6 @@ function GrantTable({ value, change, busy }) {
   )
 }
 
-function NewKey({ credential, done }) {
-  const [copied, setCopied] = useState(false)
-  const [failed, setFailed] = useState(false)
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(credential.key)
-      setCopied(true)
-    } catch {
-      setFailed(true)
-    }
-  }
-  return (
-    <section className="new-key">
-      <KeyRound size={26} aria-hidden="true" />
-      <h2>Sign-in key for {credential.email}</h2>
-      <p>
-        Save this key now and share it privately with the verified account holder. It appears only once. No
-        email was sent.
-      </p>
-      <code dir="ltr">{credential.key}</code>
-      <div className="record-actions">
-        <button className="button secondary" onClick={copy}>
-          {copied ? <Check size={16} /> : <Copy size={16} />}
-          {copied ? 'Copied' : 'Copy key'}
-        </button>
-        <button className="button button-green" onClick={done}>
-          Done
-        </button>
-      </div>
-      {failed && <p role="alert">Select and copy the key above.</p>}
-    </section>
-  )
-}
-
 function TrusteeOptions({ trustees }) {
   return trustees.map((t) => (
     <option value={t.id} key={t.id}>
@@ -158,12 +124,13 @@ function AccountPortrait({ account, trustees, save, busy }) {
   )
 }
 
-export default function UserAccess({ save, busy, version, onExpired, trustees }) {
+export default function UserAccess({ save, busy, version, onExpired, trustees, emailConfigured }) {
+  // Wrangler can rewrite the Worker host to the production domain in a local preview.
+  const localPreview = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
   const [accounts, setAccounts] = useState(null)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(null)
   const [grants, setGrants] = useState({})
-  const [credential, setCredential] = useState(null)
   useEffect(() => {
     let active = true
     setError('')
@@ -202,29 +169,28 @@ export default function UserAccess({ save, busy, version, onExpired, trustees })
     } else {
       const body = Object.fromEntries(new FormData(e.currentTarget))
       if (!body.trusteeId) delete body.trusteeId
-      save('access', 'POST', { ...body, permissions: grants }, 'Account created.', ({ key }) => {
-        setEditing(null)
-        setCredential({ key, email: body.email })
-      })
+      save(
+        'access',
+        'POST',
+        { ...body, permissions: grants, localPreview },
+        `Account created. Sign-in email accepted for delivery to ${body.email.trim()}.`,
+        () => setEditing(null),
+      )
     }
   }
   function rotate(account) {
     if (
       confirm(
-        'Replace the sign-in key for ' +
-          account.email +
-          '? The old key and existing sessions will stop working.',
+        `Email a new sign-in key to ${account.email}? Once the email provider accepts the message, the old key and existing sessions will stop working.`,
       )
     )
       save(
         'access/' + account.id + '/key',
         'POST',
-        { revision: account.revision },
-        'Sign-in key replaced.',
-        ({ key }) => setCredential({ email: account.email, key }),
+        { revision: account.revision, localPreview },
+        `Key replaced. Sign-in email accepted for delivery to ${account.email}.`,
       )
   }
-  if (credential) return <NewKey credential={credential} done={() => setCredential(null)} />
   if (editing)
     return (
       <>
@@ -235,7 +201,7 @@ export default function UserAccess({ save, busy, version, onExpired, trustees })
           </p>
         ) : (
           <p>
-            Verify the person’s identity and email before creating a sign-in. Only admins can manage access.
+            Verify the person’s identity and email. TAGS will send the sign-in key directly to this address.
           </p>
         )}
         <form onSubmit={submit}>
@@ -285,9 +251,13 @@ export default function UserAccess({ save, busy, version, onExpired, trustees })
             </button>
             <button
               className="button button-green"
-              disabled={busy || (!editing.id && !Object.keys(grants).length)}
+              disabled={busy || (!editing.id && (!emailConfigured || !Object.keys(grants).length))}
             >
-              {editing.id ? (Object.keys(grants).length ? 'Save access' : 'Revoke access') : 'Create sign-in'}
+              {editing.id
+                ? Object.keys(grants).length
+                  ? 'Save access'
+                  : 'Revoke access'
+                : 'Create sign-in and email key'}
             </button>
           </div>
         </form>
@@ -297,11 +267,17 @@ export default function UserAccess({ save, busy, version, onExpired, trustees })
     <>
       <div className="panel-head">
         <h2>User access</h2>
-        <button className="button button-green" disabled={busy} onClick={() => edit({})}>
+        <button className="button button-green" disabled={busy || !emailConfigured} onClick={() => edit({})}>
           <UserPlus size={18} />
           Add user
         </button>
       </div>
+      {!emailConfigured && (
+        <p role="alert" className="problem">
+          Sign-in emails are paused. Configure Resend to create sign-ins or replace keys. You can still manage
+          existing permissions.
+        </p>
+      )}
       <p className="admin-access">
         <ShieldCheck size={19} /> Admins have full access to every feature. Only admins can create sign-ins or
         change permissions.
@@ -343,8 +319,12 @@ export default function UserAccess({ save, busy, version, onExpired, trustees })
               <button className="button secondary" disabled={busy} onClick={() => edit(account)}>
                 Edit access
               </button>
-              <button className="text-link" disabled={busy} onClick={() => rotate(account)}>
-                Replace key
+              <button
+                className="text-link"
+                disabled={busy || !emailConfigured}
+                onClick={() => rotate(account)}
+              >
+                Email replacement key
               </button>
             </div>
           </article>

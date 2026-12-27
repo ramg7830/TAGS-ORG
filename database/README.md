@@ -83,6 +83,8 @@ Migration 0013 adds `staff_access` for non-admin sign-ins. Each account has an i
 
 A revision guards against stale changes. Saving a new map, including an empty map to revoke access, or rotating a key ends active sessions. The dashboard omits private data for features without READ. Public trustee names and officer assignments are also available for actions on the public team. A signup reader without Events READ gets a picker containing only published event IDs, names and dates. See [the permission table](../README.md#staff-sign-ins-and-permissions).
 
+The Worker sends each staff key directly through Resend before activating its digest. It never returns the key or saves it in the membership email queue. Missing email configuration returns 503. An unconfirmed send returns 502 and leaves the previous key and sessions intact. A conflicting account update during delivery can invalidate the emailed key. Refresh the account before retrying. The administrator CLI continues to provision its own keys separately.
+
 Migration 0014 links existing sign-ins by exact normalized trustee name, excluding the shared TAGS address. The nullable `user_accounts.trustee_id` points to the public roster. The dashboard sends the current versioned photo URL only when the linked trustee is active and has a photo. The link has no effect on login rights, permissions or session lifetime.
 
 Use the [Worker entry point](../worker/index.js) for route definitions. The public catalog and active trustee portraits are readable without signing in. Send JSON writes from the same origin with `X-TAGS-Request: 1`. The request body limit is 16 KiB. Trustee creation and photo upload accept up to 140,000 bytes to accommodate a base64 JPEG. The rate limit bindings allow 8 login attempts and 30 public submissions per minute per client IP per Cloudflare location. These limits are best effort. Watch for shared networks at events. Review retention of contact details and login history with TAGS before collecting real submissions.
@@ -100,10 +102,10 @@ Use the [Worker entry point](../worker/index.js) for route definitions. The publ
 | POST /api/pledges | Event or general pledge in USD. The request UUID prevents duplicate retries. Pledges are separate from funds received. |
 | POST /api/login | Email and generated sign-in key for an enabled admin or staff user |
 | GET /api/admin/access | Admin only. List delegated accounts with current permissions and revision. |
-| POST /api/admin/access | Admin only. Send `firstName`, `lastName`, `email` and `permissions`. Pass `trusteeId` to select an active trustee or omit it to match by full name. Returns the new account ID and key once. |
+| POST /api/admin/access | Admin only. Send `firstName`, `lastName`, `email` and `permissions`. Pass `trusteeId` to select an active trustee or omit it to match by full name. Emails the key to the sign-in address and returns only `id` and `emailAccepted`. |
 | PUT /api/admin/access/:id | Admin only. Replace `permissions` at the supplied `revision`. Use `{}` for the permissions value to revoke access. |
 | PUT /api/admin/access/:id/photo | Admin only. Set `trusteeId` to an active trustee ID or `null` to unlink a staff photo. |
-| POST /api/admin/access/:id/key | Admin only. Send `revision` to replace a delegated account’s key. |
+| POST /api/admin/access/:id/key | Admin only. Send `revision` to email a replacement to the saved login address. Returns `ok` and `emailAccepted`. |
 | POST /api/admin/logout | End the current session and clear its cookie |
 | GET /api/admin/dashboard | Effective permissions and permitted records, including up to 200 applications for Members readers |
 | PATCH /api/admin/memberships/:id | Choose `status` of `approved` or `cancelled`. The server sets `approvalReason` to `Amount Received` for approvals. Declines require a nonblank `declineReason` of up to 500 characters. The server records the reviewer and time. |

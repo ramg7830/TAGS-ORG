@@ -857,16 +857,7 @@
   margin-bottom: 18px;
 }
 .admin-access svg { flex-shrink: 0; margin-top: 3px; }
-.access-record, .new-key { overflow-wrap: anywhere; }
-.new-key code {
-  display: block;
-  margin: 20px 0;
-  padding: 15px;
-  background: var(--cream);
-  user-select: all;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
+.access-record { overflow-wrap: anywhere; }
 .grants {
   width: 100%;
   margin: 24px 0 12px;

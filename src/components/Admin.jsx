@@ -804,6 +804,7 @@ export default function Admin({ organization }) {
             )}
             {tab === 'User access' && (
               <UserAccess
+                emailConfigured={data.emailConfigured}
                 trustees={data.trustees}
                 save={save}
                 busy={busy}

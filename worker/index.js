@@ -14,7 +14,15 @@ import {
   saveOffices,
   submit,
 } from './community.js'
-import { accessFor, createAccount, listAccounts, changeAccount, linkPortrait, enforce } from './access.js'
+import {
+  accessFor,
+  createAccount,
+  listAccounts,
+  changeAccount,
+  replaceKey,
+  linkPortrait,
+  enforce,
+} from './access.js'
 import { allowed, rosterFeatures } from '../src/content/permissions.js'
 import { digest, Problem, json, numberOf, requireThat } from './common.js'
 
@@ -124,11 +132,13 @@ async function api(request, env, url, ctx) {
     if (path === '/api/admin/access' || account) {
       requireThat(access.isAdmin, 'Only administrators manage user access.', 403)
       if (!account && method === 'GET') return json(await listAccounts(db))
-      if (!account && method === 'POST') return json(await createAccount(db, body, session.user_id), 201)
+      if (!account && method === 'POST') return json(await createAccount(env, body, session.user_id), 201)
       if (account?.[2] === '/photo' && method === 'PUT')
         return json(await linkPortrait(db, numberOf(account[1]), body))
-      if (account && (account[2] === '/key' ? method === 'POST' : !account[2] && method === 'PUT'))
-        return json(await changeAccount(db, numberOf(account[1]), body, session.user_id, Boolean(account[2])))
+      if (account?.[2] === '/key' && method === 'POST')
+        return json(await replaceKey(env, numberOf(account[1]), body, session.user_id))
+      if (account && !account[2] && method === 'PUT')
+        return json(await changeAccount(db, numberOf(account[1]), body, session.user_id))
       throw new Problem(404, 'Unknown endpoint.')
     }
     if (route === 'GET /api/admin/dashboard') {

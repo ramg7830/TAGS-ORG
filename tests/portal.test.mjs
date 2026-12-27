@@ -1231,18 +1231,26 @@ test('public photo URLs follow replacements, deactivation and explicit deletion'
   assert.equal(row.photo_version, 3)
 })
 const staff = { firstName: 'Lee', lastName: 'Helper', email: 'lee@example.org' }
-async function limited(permissions) {
-  const app = setup()
-  await app.login()
-  const result = await app.call('admin/access', 'POST', { ...staff, permissions }, 201)
-  assert.match(result.key, /^[0-9a-f]{64}$/)
-  const signIn = (expected = 200) =>
-    app.call('login', 'POST', { email: staff.email, key: result.key }, expected)
-  return { ...app, signIn, account: result }
+function mailedKey(message) {
+  assert.deepEqual(message.body.to, [staff.email])
+  const match = message.body.text.match(/^([a-f0-9]{64})$/m)
+  assert(match, 'One sign-in key on its own line')
+  return match[1]
 }
 
-test('dashboard profile follows the signed-in account and uses its login email', async () => {
-  const { call, db, signIn } = await limited({ events: ['WRITE'] })
+async function limited(t, permissions) {
+  const app = setup()
+  const messages = captureEmail(t, app.env)
+  await app.login()
+  const result = await app.call('admin/access', 'POST', { ...staff, permissions }, 201)
+  assert.deepEqual(result, { id: result.id, emailAccepted: true })
+  const key = mailedKey(messages[0])
+  const signIn = (expected = 200) => app.call('login', 'POST', { email: staff.email, key }, expected)
+  return { ...app, signIn, account: result, messages }
+}
+
+test('dashboard profile follows the signed-in account and uses its login email', async (t) => {
+  const { call, db, signIn } = await limited(t, { events: ['WRITE'] })
   db.exec("UPDATE users SET email='other-contact@example.org' WHERE id=1")
   const admin = await call('admin/dashboard')
   assert.deepEqual(admin.profile, { firstName: 'System', lastName: 'Admin', email: person.email })
@@ -1256,8 +1264,9 @@ test('dashboard profile follows the signed-in account and uses its login email',
   await call('admin/dashboard', 'GET', undefined, 401)
 })
 
-test('trustee portraits appear for restricted users without exposing the trustee list', async () => {
-  const { call, login, db } = setup()
+test('trustee portraits appear for restricted users without exposing the trustee list', async (t) => {
+  const { call, login, db, env } = setup()
+  const messages = captureEmail(t, env)
   await login()
   const path = 'admin/trustees/sharath-rao/photo'
   const photo = jpegData(await portrait())
@@ -1269,7 +1278,7 @@ test('trustee portraits appear for restricted users without exposing the trustee
     201,
   )
   const accountPath = 'admin/access/' + user.id + '/photo'
-  const signIn = () => call('login', 'POST', { email: staff.email, key: user.key })
+  const signIn = () => call('login', 'POST', { email: staff.email, key: mailedKey(messages[0]) })
   assert.equal((await call('admin/access')).accounts[0].trusteeId, 'sharath-rao')
   assert.equal((await call('admin/dashboard')).profile.photo, undefined)
   await signIn()
@@ -1291,8 +1300,8 @@ test('trustee portraits appear for restricted users without exposing the trustee
   )
 })
 
-test('only an admin can correct or clear a staff photo link without changing grants or ending sessions', async () => {
-  const { call, account, signIn, login, session } = await limited({ members: ['READ'] })
+test('only an admin can correct or clear a staff photo link without changing grants or ending sessions', async (t) => {
+  const { call, account, signIn, login, session } = await limited(t, { members: ['READ'] })
   const path = 'admin/access/' + account.id + '/photo'
   await call('admin/trustees/rakesh-mora/photo', 'PUT', { version: 0, photo: jpegData(await portrait()) })
   await signIn()
@@ -1336,15 +1345,15 @@ test('portrait migration connects exact trustee names and leaves shared and unma
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
 })
 
-test('access management is admin-only and cannot assign roles, expose keys or modify the admin', async () => {
-  const { call, account, signIn, db } = await limited({ events: ['READ'] })
+test('access management is admin-only and cannot assign roles, expose keys or modify the admin', async (t) => {
+  const { call, account, signIn, db, messages } = await limited(t, { events: ['READ'] })
   const admin = await call('admin/dashboard')
   assert.equal(admin.isAdmin, true)
   assert.deepEqual(admin.permissions.trustees, ['READ', 'WRITE', 'DELETE'])
   const { accounts } = await call('admin/access')
   assert.equal(accounts.length, 1)
   assert.equal(accounts[0].id, account.id)
-  assert(!JSON.stringify(accounts).includes(account.key))
+  assert(!JSON.stringify(accounts).includes(mailedKey(messages[0])))
   assert(!JSON.stringify(accounts).includes('key-v1:'))
   for (const permissions of [
     { access: ['READ'] },
@@ -1367,10 +1376,11 @@ test('access management is admin-only and cannot assign roles, expose keys or mo
     ['access/2/key', 'POST'],
   ])
     await call('admin/' + route, method, method === 'GET' ? undefined : {}, 403)
+  assert.equal(messages.length, 1)
 })
 
-test('independent access filters each dashboard and roster, including write-only events', async () => {
-  const { call, signIn } = await limited({ events: ['WRITE'], rsvps: ['READ'] })
+test('independent access filters each dashboard and roster, including write-only events', async (t) => {
+  const { call, signIn } = await limited(t, { events: ['WRITE'], rsvps: ['READ'] })
   await call('admin/events', 'POST', event, 201)
   await call('admin/events', 'POST', { ...event, title: 'Private draft', published: false }, 201)
   await call('memberships', 'POST', registration, 202)
@@ -1400,8 +1410,8 @@ test('independent access filters each dashboard and roster, including write-only
     await call('admin/' + path, method, {}, 403)
 })
 
-test('read-only users cannot mutate and access changes revoke sessions and stale keys', async () => {
-  const { call, signIn, login, account, session } = await limited({
+test('read-only users cannot mutate and access changes revoke sessions and stale keys', async (t) => {
+  const { call, signIn, login, account, session, messages } = await limited(t, {
     members: ['READ'],
     events: ['READ'],
     trustees: ['READ'],
@@ -1430,17 +1440,21 @@ test('read-only users cannot mutate and access changes revoke sessions and stale
   await call('admin/trustees/' + id, 'DELETE', { revision: 1 }, 403)
   await call('admin/trustees/' + id + '/photo', 'DELETE', { version: 0 }, 403)
   await login()
-  const rotated = await call(path + '/key', 'POST', { revision: 2 })
+  const rotated = await call(path + '/key', 'POST', { revision: 2, email: 'unrelated@example.org' })
+  assert.deepEqual(rotated, { ok: true, emailAccepted: true })
+  assert.equal(messages.length, 2)
+  const replacement = mailedKey(messages[1])
+  assert.notEqual(replacement, mailedKey(messages[0]))
   await signIn(401)
-  await call('login', 'POST', { email: staff.email, key: rotated.key })
+  await call('login', 'POST', { email: staff.email, key: replacement })
   await login()
   await call(path, 'PUT', { revision: 3, permissions: {} })
-  await call('login', 'POST', { email: staff.email, key: rotated.key }, 401)
+  await call('login', 'POST', { email: staff.email, key: replacement }, 401)
   assert.equal((await call('admin/access')).accounts[0].revision, 4)
 })
 
-test('full trustee access does not grant administration or implicit committee removal', async () => {
-  const { call, signIn } = await limited({ trustees: ['READ', 'WRITE', 'DELETE'] })
+test('full trustee access does not grant administration or implicit committee removal', async (t) => {
+  const { call, signIn } = await limited(t, { trustees: ['READ', 'WRITE', 'DELETE'] })
   await signIn()
   const d = await call('admin/dashboard')
   const { id } = await call('admin/trustees', 'POST', { name: 'Another trustee' }, 201)
@@ -1449,8 +1463,8 @@ test('full trustee access does not grant administration or implicit committee re
   await call('admin/access', 'GET', undefined, 403)
 })
 
-test('staff decisions use the authenticated reviewer and respect independent roster grants', async () => {
-  const { call, signIn, account, db } = await limited({
+test('staff decisions use the authenticated reviewer and respect independent roster grants', async (t) => {
+  const { call, signIn, account, db } = await limited(t, {
     members: ['WRITE'],
     pledges: ['READ'],
     volunteers: ['READ'],
@@ -1470,9 +1484,9 @@ test('staff decisions use the authenticated reviewer and respect independent ros
   await call('admin/dashboard', 'GET', undefined, 401)
 })
 
-test('committee write and delete are checked separately for each changed seat', async () => {
+test('committee write and delete are checked separately for each changed seat', async (t) => {
   for (const action of ['WRITE', 'DELETE']) {
-    const { call, signIn } = await limited({ committee: [action] })
+    const { call, signIn } = await limited(t, { committee: [action] })
     await signIn()
     const { committee, revision } = await call('admin/dashboard')
     const assignments = committee.map((c) => c.id)
@@ -1483,4 +1497,81 @@ test('committee write and delete are checked separately for each changed seat', 
     await call('admin/offices', 'PUT', action === 'WRITE' ? add : remove)
     assert.equal((await call('community')).committee[0].id, action === 'WRITE' ? 'venkat-chintal' : null)
   }
+})
+
+test('staff keys go only to the sign-in inbox and never into admin responses, URLs or the membership queue', async (t) => {
+  const { call, db, env, login } = setup()
+  const messages = captureEmail(t, env)
+  await login()
+  const body = { ...staff, email: 'LEE@EXAMPLE.ORG', permissions: { events: ['READ'] } }
+  const created = await call('admin/access', 'POST', body, 201)
+  assert.deepEqual(created, { id: 2, emailAccepted: true })
+  db.prepare('UPDATE users SET email=? WHERE id=?').run('profile@example.org', created.id)
+  const path = 'admin/access/2/key'
+  await call(path, 'POST', { revision: 4 }, 409)
+  const rotated = await call(path, 'POST', { revision: 1, email: 'spoof@example.org' })
+  assert.deepEqual(rotated, { ok: true, emailAccepted: true })
+  assert.equal(messages.length, 2)
+  for (const message of messages) {
+    const key = mailedKey(message)
+    assert.equal(message.redirect, 'manual')
+    assert.match(message.body.subject, /sign-in key/i)
+    assert.equal(message.url, 'https://api.resend.com/emails')
+    assert.match(message.body.text, /https:\/\/telanganastl\.org\/#admin/)
+    assert(
+      !message.body.text
+        .split('\n')
+        .filter((x) => x !== key)
+        .join('')
+        .includes(key),
+    )
+    assert(!message.body.cc && !message.body.bcc)
+    assert(!JSON.stringify(message.headers).includes(key))
+    assert(!JSON.stringify(await call('admin/access')).includes(key))
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM membership_emails').get().n, 0)
+})
+
+test('missing or rejected email never creates a sign-in or invalidates the working key', async (t) => {
+  const { call, login, env, db, session } = setup()
+  const body = { ...staff, permissions: { events: ['READ'] } }
+  await login()
+  await call('admin/access', 'POST', body, 503)
+  const messages = captureEmail(t, env, (n) => {
+    if (n === 1) return new Response(null, { status: 429 })
+    if (n === 2) return Response.json({ id: 'accepted' })
+    if (n === 3) return Response.json({})
+    throw new Error('Delivery timeout')
+  })
+  await call('admin/access', 'POST', body, 502)
+  assert.equal(db.prepare('SELECT count(*) n FROM users').get().n, 1)
+  await call('admin/access', 'POST', body, 201)
+  const key = mailedKey(messages[1])
+  await call('login', 'POST', { email: staff.email, key })
+  const previous = session()
+  await login()
+  const path = 'admin/access/2/key'
+  for (const status of [502, 502, 503]) {
+    if (status === 503) delete env.RESEND_API_KEY
+    const result = await call(path, 'POST', { revision: 1 }, status)
+    assert(!JSON.stringify(result).match(/[a-f0-9]{64}/))
+  }
+  assert.equal(messages.length, 4)
+  assert.equal((await call('admin/access')).accounts[0].revision, 1)
+  await call('admin/dashboard', 'GET', undefined, 200, previous)
+  await call('login', 'POST', { email: staff.email, key })
+})
+
+test('an account change while a replacement email is in flight keeps the new key inactive', async (t) => {
+  const { call, login, env, db } = setup()
+  const messages = captureEmail(t, env, (n) => {
+    if (n === 2) db.exec('UPDATE staff_access SET revision=revision+1 WHERE user_id=2')
+    return Response.json({ id: 'accepted-' + n })
+  })
+  await login()
+  await call('admin/access', 'POST', { ...staff, permissions: { events: ['READ'] } }, 201)
+  await call('admin/access/2/key', 'POST', { revision: 1 }, 409)
+  assert.equal((await call('admin/access')).accounts[0].revision, 2)
+  await call('login', 'POST', { email: staff.email, key: mailedKey(messages[1]) }, 401)
+  await call('login', 'POST', { email: staff.email, key: mailedKey(messages[0]) })
 })
