@@ -95,7 +95,15 @@ function setup() {
     return data
   }
   const login = (expected = 200) => call('login', 'POST', { email: person.email, key }, expected)
-  return { db, env, call, login, flush, browser: () => ({ Cookie: autofillCookie }) }
+  return {
+    db,
+    env,
+    call,
+    login,
+    flush,
+    session: () => ({ Cookie: cookie }),
+    browser: () => ({ Cookie: autofillCookie }),
+  }
 }
 
 test('admin access requires a valid session and current role, and rejects cross-site writes', async () => {
@@ -1221,4 +1229,163 @@ test('public photo URLs follow replacements, deactivation and explicit deletion'
   const row = db.prepare('SELECT photo,photo_version FROM trustees WHERE id=?').get(id)
   assert.equal(row.photo, null)
   assert.equal(row.photo_version, 3)
+})
+const staff = { firstName: 'Lee', lastName: 'Helper', email: 'lee@example.org' }
+async function limited(permissions) {
+  const app = setup()
+  await app.login()
+  const result = await app.call('admin/access', 'POST', { ...staff, permissions }, 201)
+  assert.match(result.key, /^[0-9a-f]{64}$/)
+  const signIn = (expected = 200) =>
+    app.call('login', 'POST', { email: staff.email, key: result.key }, expected)
+  return { ...app, signIn, account: result }
+}
+
+test('access management is admin-only and cannot assign roles, expose keys or modify the admin', async () => {
+  const { call, account, signIn, db } = await limited({ events: ['READ'] })
+  const admin = await call('admin/dashboard')
+  assert.equal(admin.isAdmin, true)
+  assert.deepEqual(admin.permissions.trustees, ['READ', 'WRITE', 'DELETE'])
+  const { accounts } = await call('admin/access')
+  assert.equal(accounts.length, 1)
+  assert.equal(accounts[0].id, account.id)
+  assert(!JSON.stringify(accounts).includes(account.key))
+  assert(!JSON.stringify(accounts).includes('key-v1:'))
+  for (const permissions of [
+    { access: ['READ'] },
+    { events: ['ADMIN'] },
+    { events: 'READ' },
+    { events: [] },
+    {},
+    null,
+  ])
+    await call('admin/access', 'POST', { ...staff, email: 'extra@example.org', permissions }, 400)
+  await call('admin/access', 'POST', { ...staff, permissions: { events: ['READ'] } }, 409)
+  await call('admin/access/1', 'PUT', { revision: 1, permissions: { events: ['READ'] } }, 409)
+  await call('admin/access/1/key', 'POST', { revision: 1 }, 409)
+  assert.equal(db.prepare('SELECT count(*) n FROM user_accounts').get().n, 2)
+  await signIn()
+  for (const [route, method] of [
+    ['access', 'GET'],
+    ['access', 'POST'],
+    ['access/2', 'PUT'],
+    ['access/2/key', 'POST'],
+  ])
+    await call('admin/' + route, method, method === 'GET' ? undefined : {}, 403)
+})
+
+test('independent access filters each dashboard and roster, including write-only events', async () => {
+  const { call, signIn } = await limited({ events: ['WRITE'], rsvps: ['READ'] })
+  await call('admin/events', 'POST', event, 201)
+  await call('admin/events', 'POST', { ...event, title: 'Private draft', published: false }, 201)
+  await call('memberships', 'POST', registration, 202)
+  await call('rsvps', 'POST', { ...person, eventId: 1, attendees: 2 }, 202)
+  await signIn()
+  const d = await call('admin/dashboard')
+  assert.equal(d.isAdmin, false)
+  for (const key of ['memberships', 'events', 'trustees', 'committee', 'emailConfigured', 'revision'])
+    assert(!(key in d))
+  assert(!JSON.stringify(d).includes('Private draft'))
+  assert.deepEqual(Object.keys(d.signupEvents[0]).sort(), ['date', 'id', 'title'])
+  const roster = await call('admin/roster/1')
+  assert.deepEqual(Object.keys(roster), ['rsvps'])
+  assert.equal(roster.rsvps.length, 1)
+  await call('admin/roster/general', 'GET', undefined, 403)
+  await call('admin/events', 'POST', { ...event, title: 'Created' }, 201)
+  for (const [path, method] of [
+    ['memberships/1', 'PATCH'],
+    ['memberships/1/reissue', 'POST'],
+    ['memberships/1/emails', 'POST'],
+    ['trustees', 'POST'],
+    ['trustees/x/photo', 'PUT'],
+    ['trustees/x/photo', 'DELETE'],
+    ['trustees/x', 'DELETE'],
+    ['offices', 'PUT'],
+  ])
+    await call('admin/' + path, method, {}, 403)
+})
+
+test('read-only users cannot mutate and access changes revoke sessions and stale keys', async () => {
+  const { call, signIn, login, account, session } = await limited({
+    members: ['READ'],
+    events: ['READ'],
+    trustees: ['READ'],
+    committee: ['READ'],
+  })
+  await signIn()
+  const d = await call('admin/dashboard')
+  assert(d.memberships && d.events && d.trustees && d.committee)
+  await call('admin/events', 'POST', event, 403)
+  await call('admin/events/1', 'PUT', event, 403)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' }, 403)
+  await call('admin/roster/1', 'GET', undefined, 403)
+  await call('admin/trustees', 'POST', { name: 'New' }, 403)
+  await call('admin/offices', 'PUT', {}, 403)
+  const path = 'admin/access/' + account.id
+  const previous = session()
+  await login()
+  const update = { revision: 1, permissions: { members: ['WRITE'], trustees: ['WRITE'] } }
+  await call(path, 'PUT', update)
+  await call(path, 'PUT', update, 409)
+  await call('admin/dashboard', 'GET', undefined, 401, previous)
+  await signIn()
+  assert.equal((await call('admin/dashboard')).memberships, undefined)
+  await call('admin/memberships/1/reissue', 'POST', {}, 403)
+  const { id } = await call('admin/trustees', 'POST', { name: 'New trustee' }, 201)
+  await call('admin/trustees/' + id, 'DELETE', { revision: 1 }, 403)
+  await call('admin/trustees/' + id + '/photo', 'DELETE', { version: 0 }, 403)
+  await login()
+  const rotated = await call(path + '/key', 'POST', { revision: 2 })
+  await signIn(401)
+  await call('login', 'POST', { email: staff.email, key: rotated.key })
+  await login()
+  await call(path, 'PUT', { revision: 3, permissions: {} })
+  await call('login', 'POST', { email: staff.email, key: rotated.key }, 401)
+  assert.equal((await call('admin/access')).accounts[0].revision, 4)
+})
+
+test('full trustee access does not grant administration or implicit committee removal', async () => {
+  const { call, signIn } = await limited({ trustees: ['READ', 'WRITE', 'DELETE'] })
+  await signIn()
+  const d = await call('admin/dashboard')
+  const { id } = await call('admin/trustees', 'POST', { name: 'Another trustee' }, 201)
+  await call('admin/trustees/' + id, 'DELETE', { revision: d.revision })
+  await call('admin/trustees/sharath-rao', 'DELETE', { revision: d.revision + 1 }, 403)
+  await call('admin/access', 'GET', undefined, 403)
+})
+
+test('staff decisions use the authenticated reviewer and respect independent roster grants', async () => {
+  const { call, signIn, account, db } = await limited({
+    members: ['WRITE'],
+    pledges: ['READ'],
+    volunteers: ['READ'],
+  })
+  await call('memberships', 'POST', registration, 202)
+  await signIn()
+  await call('admin/memberships/1', 'PATCH', { status: 'approved', reviewed_by: 1 })
+  assert.equal(db.prepare('SELECT reviewed_by FROM memberships').get().reviewed_by, account.id)
+  assert.equal(
+    db.prepare("SELECT approver_email FROM membership_emails WHERE kind='approval'").get().approver_email,
+    staff.email,
+  )
+  assert.deepEqual(Object.keys(await call('admin/roster/1')).sort(), ['pledges', 'volunteers'])
+  await call('admin/roster/general')
+  await call('admin/memberships/1/reissue', 'POST', {}, 403)
+  await call('admin/logout', 'POST', {})
+  await call('admin/dashboard', 'GET', undefined, 401)
+})
+
+test('committee write and delete are checked separately for each changed seat', async () => {
+  for (const action of ['WRITE', 'DELETE']) {
+    const { call, signIn } = await limited({ committee: [action] })
+    await signIn()
+    const { committee, revision } = await call('admin/dashboard')
+    const assignments = committee.map((c) => c.id)
+    const change = (value) => ({ revision, assignments: [value, ...assignments.slice(1)] })
+    const add = change('venkat-chintal')
+    const remove = change(null)
+    await call('admin/offices', 'PUT', action === 'WRITE' ? remove : add, 403)
+    await call('admin/offices', 'PUT', action === 'WRITE' ? add : remove)
+    assert.equal((await call('community')).committee[0].id, action === 'WRITE' ? 'venkat-chintal' : null)
+  }
 })

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { UserPlus, Trash2, Camera } from 'lucide-react'
+import { allowed } from '../content/permissions'
 import { Portrait } from './Team'
 import TrusteePhoto from './TrusteePhoto'
 
@@ -14,7 +15,10 @@ export default function Trustees({ data, save, busy }) {
     confirmation.current?.focus({ preventScroll: true })
     confirmation.current?.scrollIntoView({ block: 'nearest' })
   }, [removing])
-  const offices = new Map(data.committee.map(({ id, role }) => [id, role]))
+  const write = allowed(data.permissions, 'trustees', 'WRITE')
+  const removeAllowed = allowed(data.permissions, 'trustees', 'DELETE')
+  const vacate = allowed(data.permissions, 'committee', 'DELETE')
+  const offices = new Map((data.committee || data.publicOffices || []).map(({ id, role }) => [id, role]))
 
   function updatePhoto(next) {
     if (editing.id) {
@@ -49,45 +53,53 @@ export default function Trustees({ data, save, busy }) {
 
   return (
     <>
-      {editing && <TrusteePhoto person={editing} onDismiss={() => setEditing(null)} onCommit={updatePhoto} />}
-      <h2>
-        Trustees <span className="trustee-count">{data.trustees.length}</span>
-      </h2>
+      {editing && (
+        <TrusteePhoto
+          allowRemove={!editing.id || removeAllowed}
+          removeOnly={!write}
+          person={editing}
+          onDismiss={() => setEditing(null)}
+          onCommit={updatePhoto}
+        />
+      )}
+      <h2>Trustees {data.trustees && <span className="trustee-count">{data.trustees.length}</span>}</h2>
       <p>Changes appear on the public Our Team page. Assign offices under Executives Committee.</p>
-      <form className="tags-form add-trustee" onSubmit={add}>
-        <label>
-          Full name
-          <input
-            name="trusteeName"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Trustee’s full name"
-            maxLength={120}
-            autoComplete="off"
-            required
+      {write && (
+        <form className="tags-form add-trustee" onSubmit={add}>
+          <label>
+            Full name
+            <input
+              name="trusteeName"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Trustee’s full name"
+              maxLength={120}
+              autoComplete="off"
+              required
+              disabled={busy}
+            />
+          </label>
+          <button
+            type="button"
+            className="trustee-photo-button"
             disabled={busy}
-          />
-        </label>
-        <button
-          type="button"
-          className="trustee-photo-button"
-          disabled={busy}
-          onClick={() => setEditing({ name: name.trim(), photo })}
-        >
-          {photo ? (
-            <Portrait member={{ name: name.trim() || 'New trustee', photo }} />
-          ) : (
-            <Camera size={18} aria-hidden="true" />
-          )}
-          {photo ? 'Edit photo' : 'Add photo (optional)'}
-        </button>
-        <button className="button button-green" disabled={busy || !name.trim()}>
-          <UserPlus size={18} aria-hidden="true" /> Add trustee
-        </button>
-      </form>
-      {!data.trustees.length && <p className="quiet">No trustees yet. Add a name above to get started.</p>}
+            onClick={() => setEditing({ name: name.trim(), photo })}
+          >
+            {photo ? (
+              <Portrait member={{ name: name.trim() || 'New trustee', photo }} />
+            ) : (
+              <Camera size={18} aria-hidden="true" />
+            )}
+            {photo ? 'Edit photo' : 'Add photo (optional)'}
+          </button>
+          <button className="button button-green" disabled={busy || !name.trim()}>
+            <UserPlus size={18} aria-hidden="true" /> Add trustee
+          </button>
+        </form>
+      )}
+      {data.trustees?.length === 0 && <p className="quiet">No trustees yet.</p>}
       <ul className="trustee-list" aria-label="Current trustees">
-        {data.trustees.map((person) => {
+        {data.trustees?.map((person) => {
           const role = offices.get(person.id)
           const confirming = removing === person.id
           return (
@@ -126,28 +138,38 @@ export default function Trustees({ data, save, busy }) {
                 </div>
               ) : (
                 <div className="trustee-actions">
-                  <button
-                    type="button"
-                    className="trustee-photo-button"
-                    disabled={busy}
-                    aria-label={(person.photo ? 'Edit photo for ' : 'Upload photo for ') + person.name}
-                    onClick={() => {
-                      setRemoving(null)
-                      setEditing(person)
-                    }}
-                  >
-                    <Camera size={17} aria-hidden="true" />
-                    {person.photo ? 'Edit photo' : 'Upload photo'}
-                  </button>
-                  <button
-                    type="button"
-                    className="remove-trustee"
-                    disabled={busy}
-                    aria-label={`Remove ${person.name}`}
-                    onClick={() => setRemoving(person.id)}
-                  >
-                    <Trash2 size={16} aria-hidden="true" /> Remove
-                  </button>
+                  {(write || (removeAllowed && person.photo)) && (
+                    <button
+                      type="button"
+                      className="trustee-photo-button"
+                      disabled={busy}
+                      aria-label={
+                        (!write
+                          ? 'Remove photo for '
+                          : person.photo
+                            ? 'Edit photo for '
+                            : 'Upload photo for ') + person.name
+                      }
+                      onClick={() => {
+                        setRemoving(null)
+                        setEditing(person)
+                      }}
+                    >
+                      <Camera size={17} aria-hidden="true" />
+                      {!write ? 'Remove photo' : person.photo ? 'Edit photo' : 'Upload photo'}
+                    </button>
+                  )}
+                  {removeAllowed && (!role || vacate) && (
+                    <button
+                      type="button"
+                      className="remove-trustee"
+                      disabled={busy}
+                      aria-label={`Remove ${person.name}`}
+                      onClick={() => setRemoving(person.id)}
+                    >
+                      <Trash2 size={16} aria-hidden="true" /> Remove
+                    </button>
+                  )}
                 </div>
               )}
             </li>

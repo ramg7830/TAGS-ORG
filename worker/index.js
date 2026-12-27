@@ -14,6 +14,8 @@ import {
   saveOffices,
   submit,
 } from './community.js'
+import { accessFor, createAccount, listAccounts, changeAccount, enforce } from './access.js'
+import { allowed, rosterFeatures } from '../src/content/permissions.js'
 import { digest, Problem, json, numberOf, requireThat } from './common.js'
 
 async function readBody(request, url, maxBytes = 16384) {
@@ -112,47 +114,97 @@ async function api(request, env, url, ctx) {
     const logout = route === 'POST /api/admin/logout'
     const session = await authorize(request, db, logout)
     if (logout) return session
+    const access = await accessFor(db, session.user_id)
+    const can = (feature, action) => allowed(access.permissions, feature, action)
+    const check = (feature, action) => enforce(access, feature, action)
+    const rosterKeys = rosterFeatures.filter((key) => can(key))
+    const canAssign = can('committee', 'WRITE')
+    const canVacate = can('committee', 'DELETE')
+    const account = /^\/api\/admin\/access\/(\d+)(\/key)?$/.exec(path)
+    if (path === '/api/admin/access' || account) {
+      requireThat(access.isAdmin, 'Only administrators manage user access.', 403)
+      if (!account && method === 'GET') return json(await listAccounts(db))
+      if (!account && method === 'POST') return json(await createAccount(db, body, session.user_id), 201)
+      if (account && method === (account[2] ? 'POST' : 'PUT'))
+        return json(await changeAccount(db, numberOf(account[1]), body, session.user_id, Boolean(account[2])))
+      throw new Problem(404, 'Unknown endpoint.')
+    }
     if (route === 'GET /api/admin/dashboard') {
-      return json({
-        ...(await catalog(db, true)),
-        memberships: await membershipList(db),
-        emailConfigured: Boolean(env.RESEND_API_KEY),
-        deadline: session.deadline,
-      })
+      const result = { ...access, deadline: session.deadline }
+      if (can('members')) {
+        result.memberships = await membershipList(db)
+        result.emailConfigured = Boolean(env.RESEND_API_KEY)
+      }
+      const showTrustees = can('trustees') || can('trustees', 'DELETE')
+      const showCommittee = can('committee') || canAssign || canVacate
+      if (can('events') || rosterKeys.length || showTrustees || showCommittee) {
+        const { events, trustees, committee, revision } = await catalog(db, true)
+        if (can('events')) result.events = events
+        else if (rosterKeys.length)
+          result.signupEvents = events
+            .filter((e) => e.published)
+            .map(({ id, title, date }) => ({ id, title, date }))
+        // Offices and names are public. Editing metadata is limited to the corresponding tools.
+        if (showTrustees) result.trustees = trustees
+        else if (canAssign) result.officeChoices = trustees.map(({ id, name }) => ({ id, name }))
+        if (showCommittee) result.committee = committee
+        else if (showTrustees) result.publicOffices = committee
+        if (canAssign || canVacate || can('trustees', 'DELETE')) result.revision = revision
+      }
+      return json(result)
     }
     const rosterPath = /^\/api\/admin\/roster\/(general|\d+)$/.exec(path)
-    if (method === 'GET' && rosterPath)
-      return json(await roster(db, rosterPath[1] === 'general' ? null : numberOf(rosterPath[1])))
+    if (method === 'GET' && rosterPath) {
+      requireThat(
+        rosterKeys.length && (rosterPath[1] !== 'general' || can('pledges')),
+        'Signups unavailable.',
+        403,
+      )
+      return json(await roster(db, rosterPath[1] === 'general' ? null : numberOf(rosterPath[1]), rosterKeys))
+    }
     const mail = /^\/api\/admin\/memberships\/(\d+)\/emails$/.exec(path)
     if (method === 'POST' && mail) {
+      check('members', 'WRITE')
       requireThat(env.RESEND_API_KEY, 'Email is paused in this environment.', 503)
       await deliverMembershipEmails(env, numberOf(mail[1]))
       return json({ ok: true })
     }
     const replacement = /^\/api\/admin\/memberships\/(\d+)\/reissue$/.exec(path)
-    if (method === 'POST' && replacement) return json(await reissue(db, numberOf(replacement[1])))
+    if (method === 'POST' && replacement) {
+      check('members', 'READ')
+      check('members', 'WRITE')
+      return json(await reissue(db, numberOf(replacement[1])))
+    }
     const member = /^\/api\/admin\/memberships\/(\d+)$/.exec(path)
     const event = /^\/api\/admin\/events\/(\d+)$/.exec(path)
     if (method === 'PATCH' && member) {
+      check('members', 'WRITE')
       const membershipId = numberOf(member[1])
       await review(db, membershipId, body, session.user_id)
       notify(ctx, env, membershipId)
       return json({ ok: true })
     }
+    if (route === 'POST /api/admin/events' || (method === 'PUT' && event)) check('events', 'WRITE')
     if (route === 'POST /api/admin/events') return json(await saveEvent(db, body), 201)
     if (method === 'PUT' && event) return json(await saveEvent(db, body, numberOf(event[1])))
     if (photo && (method === 'PUT' || method === 'DELETE')) {
+      check('trustees', method === 'DELETE' ? 'DELETE' : 'WRITE')
       await savePortrait(db, photo[1], body, session.user_id, method === 'DELETE')
       return json({ ok: true })
     }
-    if (route === 'POST /api/admin/trustees') return json(await addTrustee(db, body, session.user_id), 201)
+    if (route === 'POST /api/admin/trustees') {
+      check('trustees', 'WRITE')
+      return json(await addTrustee(db, body, session.user_id), 201)
+    }
     const trustee = /^\/api\/admin\/trustees\/([a-z0-9-]+)$/.exec(path)
     if (method === 'DELETE' && trustee) {
-      await removeTrustee(db, trustee[1], body, session.user_id)
+      check('trustees', 'DELETE')
+      await removeTrustee(db, trustee[1], body, session.user_id, canVacate)
       return json({ ok: true })
     }
     if (route === 'PUT /api/admin/offices') {
-      await saveOffices(db, body, session.user_id)
+      requireThat(canAssign || canVacate, 'Committee changes unavailable.', 403)
+      await saveOffices(db, body, session.user_id, canAssign, canVacate)
       return json({ ok: true })
     }
   }

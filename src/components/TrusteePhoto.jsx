@@ -32,14 +32,14 @@ function renderCrop(bitmap, position) {
   throw Error('Unable to compress image')
 }
 
-export default function TrusteePhoto({ person, onCommit, onDismiss }) {
+export default function TrusteePhoto({ person, onCommit, onDismiss, allowRemove, removeOnly }) {
   const picker = useRef(null)
   const [image, setImage] = useState(null)
   const [preview, setPreview] = useState(person.photo)
   const [position, setPosition] = useState(50)
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
-  const [removing, setRemoving] = useState(false)
+  const [removing, setRemoving] = useState(removeOnly)
   const mounted = useRef(true)
 
   useEffect(() => {
@@ -126,7 +126,7 @@ export default function TrusteePhoto({ person, onCommit, onDismiss }) {
               {error}
             </p>
           )}
-          {person.photo && (
+          {allowRemove && person.photo && (
             <button
               type="button"
               className="remove-trustee"

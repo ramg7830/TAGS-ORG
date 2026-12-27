@@ -1,6 +1,6 @@
 # TAGS database design
 
-[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Annual memberships](migrations/0004_annual_memberships.sql) · [Autofill sessions](migrations/0005_member_autofill_sessions.sql) · [Participation IDs](migrations/0006_participation_member_ids.sql) · [Trustees](migrations/0007_trustees.sql) · [Trustee photos](migrations/0008_trustee_photos.sql) · [Membership emails](migrations/0009_membership_emails.sql) · [Approval alerts](migrations/0010_approval_alerts.sql) · [Decline notifications](migrations/0011_decline_notifications.sql) · [Approval reason](migrations/0012_approval_reason.sql) · [Example records and reports](example.sql)
+[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Annual memberships](migrations/0004_annual_memberships.sql) · [Autofill sessions](migrations/0005_member_autofill_sessions.sql) · [Participation IDs](migrations/0006_participation_member_ids.sql) · [Trustees](migrations/0007_trustees.sql) · [Trustee photos](migrations/0008_trustee_photos.sql) · [Membership emails](migrations/0009_membership_emails.sql) · [Approval alerts](migrations/0010_approval_alerts.sql) · [Decline notifications](migrations/0011_decline_notifications.sql) · [Approval reason](migrations/0012_approval_reason.sql) · [Staff access](migrations/0013_staff_access.sql) · [Example records and reports](example.sql)
 
 Use one profile per person and one event per dated celebration. For example, a person can volunteer for two Bathukamma groups, give twice, and RSVP for four people. That adds **one volunteer, four attendees, and the sum of both gifts** to the event report.
 
@@ -19,6 +19,7 @@ erDiagram
     user_accounts ||--o{ auth_tokens : requests
     user_accounts |o--o{ login_failures : records
     user_accounts ||--o{ login_sessions : starts
+    user_accounts ||--o| staff_access : delegates
     users ||--o{ user_roles : has
     roles ||--o{ user_roles : defines
     users ||--o{ memberships : holds
@@ -76,6 +77,12 @@ npm run admin -- --local disable admin@example.org
 
 Create and rotate save a new 256-bit random key to a mode 0600 file under `~/.config/tags-org/`. Import it into a password manager and remove the file. A rotation re-enables a disabled admin. Never use a human-chosen password with this verifier. The database stores SHA-256 digests of random keys and random session tokens. Key rotation, account disablement, and removal of the Admin role revoke active sessions. Session cookies use Secure, HttpOnly and SameSite=Strict. Sessions expire after 30 minutes of inactivity or eight hours total.
 
+### Delegated access
+
+Migration 0013 adds `staff_access` for non-admin sign-ins. Each account has an independent JSON map of feature keys to arrays of `READ`, `WRITE` and `DELETE`. For example, `{"events":["WRITE"],"rsvps":["READ"]}` lets a user add events and see RSVPs. The Worker validates the keys against [the feature list](../src/content/permissions.js) and authorizes operations using the current account on every request. Existing admins derive full permissions from the Admin role. The delegation API cannot create an admin or edit an admin account.
+
+A revision guards against stale changes. Saving a new map, including an empty map to revoke access, or rotating a key ends active sessions. The dashboard omits private data for features without READ. Public trustee names and officer assignments are also available for actions on the public team. A signup reader without Events READ gets a picker containing only published event IDs, names and dates. See [the permission table](../README.md#staff-sign-ins-and-permissions).
+
 Use the [Worker entry point](../worker/index.js) for route definitions. The public catalog and active trustee portraits are readable without signing in. Send JSON writes from the same origin with `X-TAGS-Request: 1`. The request body limit is 16 KiB. Trustee creation and photo upload accept up to 140,000 bytes to accommodate a base64 JPEG. The rate limit bindings allow 8 login attempts and 30 public submissions per minute per client IP per Cloudflare location. These limits are best effort. Watch for shared networks at events. Review retention of contact details and login history with TAGS before collecting real submissions.
 
 | Route | Purpose |
@@ -89,13 +96,17 @@ Use the [Worker entry point](../worker/index.js) for route definitions. The publ
 | POST /api/rsvps | First RSVP per matching contact and open event, including 1–100 guests and an optional Bathukamma answer |
 | POST /api/volunteers | One signup per matching contact and open group |
 | POST /api/pledges | Event or general pledge in USD. The request UUID prevents duplicate retries. Pledges are separate from funds received. |
-| POST /api/login | Email and generated sign-in key for an enabled admin |
+| POST /api/login | Email and generated sign-in key for an enabled admin or staff user |
+| GET /api/admin/access | Admin only. List delegated accounts with current permissions and revision. |
+| POST /api/admin/access | Admin only. Send `firstName`, `lastName`, `email` and `permissions`. Returns the new account ID and key once. |
+| PUT /api/admin/access/:id | Admin only. Replace `permissions` at the supplied `revision`. Use `{}` for the permissions value to revoke access. |
+| POST /api/admin/access/:id/key | Admin only. Send `revision` to replace a delegated account’s key. |
 | POST /api/admin/logout | End the current session and clear its cookie |
-| GET /api/admin/dashboard | At most 200 recent applications with pending first, all events including drafts, active trustees and current office assignments |
+| GET /api/admin/dashboard | Effective permissions and permitted records, including up to 200 applications for Members readers |
 | PATCH /api/admin/memberships/:id | Choose `status` of `approved` or `cancelled`. The server sets `approvalReason` to `Amount Received` for approvals. Declines require a nonblank `declineReason` of up to 500 characters. The server records the reviewer and time. |
 | POST /api/admin/events · PUT /api/admin/events/:id | Create or edit an event with its groups. Edits require the current revision. |
 | GET /api/admin/roster/:id | Private RSVP, volunteer and pledge lists. Use `general` for pledges without an event. |
-| POST /api/admin/memberships/:id/emails | Check the selected membership for due email jobs and attempt delivery. Requires an administrator session and a configured Resend key. Receives an empty JSON object. The server selects the recipients. |
+| POST /api/admin/memberships/:id/emails | Check the selected membership for due email jobs and attempt delivery. Requires Members WRITE and a configured Resend key. Receives an empty JSON object. The server selects the recipients. |
 | POST /api/admin/trustees | Supply the public display `name` and optionally `photo` as a JPEG data URL. Active names must be unique after normalizing case and whitespace. Re-adding an inactive name preserves its portrait ID. |
 | PUT /api/admin/trustees/:id/photo | Send `version` from the dashboard trustee's `photoVersion` and `photo` as a JPEG data URL. A stale version returns 409. |
 | DELETE /api/admin/trustees/:id/photo | Send `version` to clear the JPEG and display initials. |
@@ -147,7 +158,7 @@ Migration 0012 adds `memberships.approval_reason`. Both approval emails and the 
 
 The Worker starts sending in the background after a successful commit. A five-minute scheduled task checks for pending mail and retries temporary failures with increasing delays up to one hour. A short database lease prevents simultaneous sends. Retries reuse the [Resend idempotency key](https://resend.com/docs/dashboard/emails/idempotency-keys) and stop 23 hours after the job was created. Expired jobs and permanent provider rejections are marked failed. An absent API key pauses processing without extending the retry window.
 
-Messages include the plan, year and short member reference when available. Private autofill codes, family details, transaction references, addresses and comments stay out of email. The queue stores delivery metadata and a link to the application. Recipients come from the saved member contact and the TAGS organization settings. The dashboard exposes only configuration and message states to administrators. Provider acceptance does not establish inbox delivery. See [setup instructions](../README.md#membership-email-setup).
+Messages include the plan, year and short member reference when available. Private autofill codes, family details, transaction references, addresses and comments stay out of email. The queue stores delivery metadata and a link to the application. Recipients come from the saved member contact and the TAGS organization settings. The dashboard exposes configuration status and message states to Members readers. Provider acceptance does not establish inbox delivery. See [setup instructions](../README.md#membership-email-setup).
 
 ## Trustee photos
 

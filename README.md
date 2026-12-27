@@ -26,6 +26,22 @@ See the [database and API guide](database/README.md) for endpoint behavior, admi
 | `npm run build` | Produce the static website in `dist/`. |
 | `npm run preview` | Preview static assets only. Use npm run dev for the full application. |
 
+## Staff sign-ins and permissions
+
+Existing admins retain full access. Under **Admin login → User access → Add user**, verify the person’s name and email, select permissions and choose **Create sign-in**. Save the generated key immediately and share it privately with the verified person. It is displayed once. No invitation email is sent. Staff use the same login page as administrators.
+
+Select permissions separately for each feature. Selecting all three gives full access to that feature’s existing tools. A blank row grants nothing. WRITE does not imply READ. Public registration, volunteering, RSVP and contribution forms remain available without a staff sign-in.
+
+| Feature | READ | WRITE | DELETE |
+| --- | --- | --- | --- |
+| Members | Applications, contact information, payment references and email status | Approve or decline by application number and retry queued mail. Replacing an autofill code also requires READ. | No deletion tool |
+| Events | All events, including drafts | Create events. Editing from the list also requires READ. | No deletion tool |
+| Event RSVPs, Volunteers, Contributions | Each list has a separate grant. Contributions includes general pledges. | Public forms only | No deletion tool |
+| Executives Committee | View current roles | Assign or replace an officer | Clear an assignment |
+| Trustees | View trustees | Add a trustee. Updating photos from the list also needs access to that list. | Remove photos or trustees. Removing an officer also needs committee DELETE. |
+
+Only admins manage access. Use **Edit access** to update permissions. Clear all boxes and choose **Revoke access** to prevent further sign-ins. **Replace key** invalidates the old key. Changes revoke existing sessions. Rotate the key before restoring access if the previous key should no longer work.
+
 ## Member ID and public forms
 
 Choose **Family Annual** for up to four people including the applicant, or **Single Annual** for the applicant alone. The membership year follows the current calendar year in St. Louis. Enter age in whole years and choose a gender for everyone included. Use 0 for infants under one. Family details appear in admin review. The registration issues one Member ID to the primary contact.
@@ -42,13 +58,13 @@ An administrator can replace a lost code from **Members → Approved → Replace
 
 New applications queue a receipt for the applicant and a review alert for `tags.stl@gmail.com`.
 
-After verifying the Zelle payment, select **Approve**, check the fee and applicant, then select **Confirm approval**. This records **Amount Received** under **Members → Approved**. Both the member confirmation and the alert to `tags.stl@gmail.com` include this reason. Earlier approvals stay unchanged. The approval does not create a payment transaction. The alert identifies the member and the approving admin’s account name, login email and approval time in St. Louis. Use individual administrator accounts to distinguish reviewers.
+After verifying the Zelle payment, select **Approve**, check the fee and applicant, then select **Confirm approval**. This records **Amount Received** under **Members → Approved**. Both the member confirmation and the alert to `tags.stl@gmail.com` include this reason. Earlier approvals stay unchanged. The approval does not create a payment transaction. The alert identifies the member and the reviewer’s account name, login email and approval time in St. Louis. Use individual staff accounts to distinguish reviewers.
 
 To decline a pending application, choose **Decline**, enter a reason of up to 500 characters, and choose **Confirm decline**. Both the applicant and TAGS receive the reason. Include only information you want the applicant to read. The TAGS alert also identifies the reviewing account, the member and the decision time. View the saved reason under **Members → Declined**.
 
 1. Add `telanganastl.org` in [Resend Domains](https://resend.com/domains). Publish the sending records Resend supplies in Cloudflare DNS and wait for verification. Keep existing inbound mail routing intact. The sender is `TAGS Membership <membership@telanganastl.org>`. Replies go to the TAGS Gmail inbox.
 2. Create a [Resend API key](https://resend.com/api-keys) with sending access limited to that domain. Save it as the `RESEND_API_KEY` repository secret in [GitHub Actions](https://github.com/ramg7830/TAGS-ORG/settings/secrets/actions). Keep keys out of source files and the frontend.
-3. Apply migration 0009 using `npm run db:remote` before publishing. The deployment from `main` installs the key as a Worker secret. If you add or rotate it after release, rerun the deployment. Without a key, the dashboard shows a warning and the Worker leaves mail queued.
+3. Apply migrations through 0013 using `npm run db:remote` before publishing. The deployment from `main` installs the key as a Worker secret. If you add or rotate it after release, rerun the deployment. Without a key, the dashboard shows a warning and the Worker leaves mail queued.
 4. Open **Admin → Members** and refresh to check each email. “Accepted by email provider” means the provider accepted the request. Use [Resend logs](https://resend.com/emails) to check delivery or bounces. Check failed notifications manually.
 
 Local previews use a separate database and never inherit GitHub Actions secrets. `npm test` simulates delivery without contacting Resend. The [database guide](database/README.md) describes retries and expiration. Check [Resend limits](https://resend.com/pricing) before a large registration drive. Each registration uses two emails and each approval or decline uses two more.

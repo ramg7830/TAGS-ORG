@@ -12,6 +12,7 @@ import {
   Landmark,
   ContactRound,
   ClipboardList,
+  ShieldCheck,
 } from 'lucide-react'
 import { Brand } from './Header'
 import { api, clockTime } from '../api'
@@ -24,13 +25,16 @@ import {
 } from '../content/membership'
 import { adminEventsByYear, eventDateLabel, stLouisDate } from '../content/events'
 import Trustees from './Trustees'
+import UserAccess from './UserAccess'
+import { allowed, rosterFeatures } from '../content/permissions'
 
 const tabs = [
-  ['Members', UsersRound],
-  ['Events', CalendarDays],
+  ['Members', UsersRound, 'members'],
+  ['Events', CalendarDays, 'events'],
   ['Signups', ClipboardList],
-  ['Executives Committee', Landmark],
-  ['Trustees', ContactRound],
+  ['Executives Committee', Landmark, 'committee'],
+  ['Trustees', ContactRound, 'trustees'],
+  ['User access', ShieldCheck],
 ]
 
 function Login({ onLogin, busy }) {
@@ -38,7 +42,9 @@ function Login({ onLogin, busy }) {
     <div className="sign-in">
       <KeyRound size={30} aria-hidden="true" />
       <h1>Admin sign in</h1>
-      <p>For TAGS administrators only. Members and volunteers can sign up on the public site.</p>
+      <p>
+        For TAGS administrators and authorized staff. Members and volunteers can sign up on the public site.
+      </p>
       <form
         className="tags-form"
         onSubmit={(e) => {
@@ -47,7 +53,7 @@ function Login({ onLogin, busy }) {
         }}
       >
         <label className="wide">
-          Admin email
+          Sign-in email
           <input type="email" required name="email" autoComplete="username" />
         </label>
         <label className="wide">
@@ -145,7 +151,56 @@ function DecisionForm({ member, status, busy, save, cancel }) {
   )
 }
 
-function Applications({ items, save, busy, emailConfigured }) {
+function WriteApplication({ save, busy }) {
+  const [id, setId] = useState('')
+  const [decision, setDecision] = useState('')
+  return (
+    <>
+      <h2>Review by application number</h2>
+      <p>
+        You have write-only access. Verify the application number and payment with a reviewer before
+        continuing. Member details stay hidden.
+      </p>
+      <div className="tags-form">
+        <label className="wide">
+          Application number
+          <input
+            type="number"
+            min="1"
+            value={id}
+            disabled={busy || !!decision}
+            onChange={(e) => setId(e.target.value)}
+          />
+        </label>
+        {!decision && (
+          <div className="record-actions wide">
+            {['cancelled', 'approved'].map((status) => (
+              <button
+                key={status}
+                disabled={busy || !Number.isSafeInteger(+id) || +id < 1}
+                className="button secondary"
+                onClick={() => setDecision(status)}
+              >
+                {status === 'approved' ? 'Approve' : 'Decline'}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {decision && (
+        <DecisionForm
+          status={decision}
+          member={{ id: +id, firstName: 'application', lastName: '#' + id }}
+          busy={busy}
+          save={save}
+          cancel={() => setDecision('')}
+        />
+      )}
+    </>
+  )
+}
+
+function Applications({ items, save, busy, emailConfigured, write }) {
   const [status, setStatus] = useState('pending')
   const [decision, setDecision] = useState(null)
   const [replacement, setReplacement] = useState(null)
@@ -167,7 +222,11 @@ function Applications({ items, save, busy, emailConfigured }) {
           <option value="cancelled">Declined</option>
         </select>
       </div>
-      <p>Approve a registration here. Track dues and payments separately.</p>
+      <p>
+        {write
+          ? 'Approve a registration here. Track dues and payments separately.'
+          : 'Read-only access to membership applications.'}
+      </p>
       {!emailConfigured && (
         <p className="problem">
           Membership emails are paused.{' '}
@@ -197,6 +256,7 @@ function Applications({ items, save, busy, emailConfigured }) {
       {filtered.map((m) => (
         <article className="record" key={m.id}>
           <div>
+            <p className="form-kicker">Application #{m.id}</p>
             <strong>
               {m.firstName} {m.lastName}
             </strong>
@@ -225,7 +285,7 @@ function Applications({ items, save, busy, emailConfigured }) {
                 {emailLabels[kind]} · {state === 'accepted' ? 'Accepted by email provider' : state}
               </p>
             ))}
-            {emailConfigured && Object.values(m.emails ?? {}).includes('queued') && (
+            {write && emailConfigured && Object.values(m.emails ?? {}).includes('queued') && (
               <button
                 className="text-link"
                 disabled={busy}
@@ -266,7 +326,7 @@ function Applications({ items, save, busy, emailConfigured }) {
               </p>
             )}
           </div>
-          {status === 'approved' && (
+          {write && status === 'approved' && (
             <button
               type="button"
               className="button secondary"
@@ -285,7 +345,7 @@ function Applications({ items, save, busy, emailConfigured }) {
               Replace autofill code
             </button>
           )}
-          {status === 'pending' && decision?.id === m.id && (
+          {write && status === 'pending' && decision?.id === m.id && (
             <DecisionForm
               status={decision.status}
               member={m}
@@ -294,7 +354,7 @@ function Applications({ items, save, busy, emailConfigured }) {
               cancel={() => setDecision(null)}
             />
           )}
-          {status === 'pending' && decision?.id !== m.id && (
+          {write && status === 'pending' && decision?.id !== m.id && (
             <div className="record-actions">
               <button
                 className="button secondary"
@@ -391,7 +451,7 @@ function EventEditor({ item, save, busy, close }) {
   )
 }
 
-function EventsPanel({ items, ...props }) {
+function EventsPanel({ items, write, ...props }) {
   const [editing, setEditing] = useState(null)
   if (editing) return <EventEditor {...props} item={editing} close={() => setEditing(null)} />
   const today = stLouisDate()
@@ -399,12 +459,15 @@ function EventsPanel({ items, ...props }) {
     <>
       <div className="panel-head">
         <h2>Events</h2>
-        <button className="button button-green" onClick={() => setEditing({})}>
-          <Plus size={17} /> Add event
-        </button>
+        {write && (
+          <button className="button button-green" onClick={() => setEditing({})}>
+            <Plus size={17} /> Add event
+          </button>
+        )}
       </div>
-      {!items.length && <p className="quiet">Add your first confirmed event or save a draft.</p>}
-      {adminEventsByYear(items).map(([year, events]) => (
+      {!items && <p>You can create events. Viewing saved events requires read access.</p>}
+      {items?.length === 0 && <p className="quiet">No events yet.</p>}
+      {adminEventsByYear(items || []).map(([year, events]) => (
         <section className="event-year" key={year} aria-labelledby={'event-year-' + year}>
           <h3 id={'event-year-' + year}>{year}</h3>
           {events.map((e) => (
@@ -418,10 +481,14 @@ function EventsPanel({ items, ...props }) {
                   {eventDateLabel(e.date)} {clockTime(e.time)}
                 </p>
                 <p>{e.venue}</p>
+                {e.details && <p>{e.details}</p>}
+                {!!e.groups.length && <p>Volunteer groups · {e.groups.map((g) => g.name).join(', ')}</p>}
               </div>
-              <button className="button secondary" onClick={() => setEditing(e)}>
-                Edit event
-              </button>
+              {write && (
+                <button className="button secondary" onClick={() => setEditing(e)}>
+                  Edit event
+                </button>
+              )}
             </article>
           ))}
         </section>
@@ -431,10 +498,18 @@ function EventsPanel({ items, ...props }) {
 }
 
 function Offices({ data, save, busy }) {
+  const write = allowed(data.permissions, 'committee', 'WRITE')
+  const remove = allowed(data.permissions, 'committee', 'DELETE')
   return (
     <>
       <h2>Executives Committee</h2>
-      <p>Assign up to one office per trustee. Manage the list of available names under Trustees.</p>
+      <p>
+        {write
+          ? 'Assign up to one office per trustee.'
+          : remove
+            ? 'Select Position open to clear a seat.'
+            : 'Read-only access to current officers.'}
+      </p>
       <form
         className="tags-form"
         key={data.revision}
@@ -447,9 +522,11 @@ function Offices({ data, save, busy }) {
         {data.committee.map((c) => (
           <label key={c.role}>
             {c.role}
-            <select name="trustee" defaultValue={c.id || ''}>
-              <option value="">Position open</option>
-              {data.trustees.map((t) => (
+            <select name="trustee" disabled={!write && !remove} defaultValue={c.id || ''}>
+              <option value="" disabled={!!c.id && !remove}>
+                Position open
+              </option>
+              {(write ? data.trustees || data.officeChoices : c.id ? [c] : []).map((t) => (
                 <option value={t.id} key={t.id}>
                   {t.name}
                 </option>
@@ -457,17 +534,19 @@ function Offices({ data, save, busy }) {
             </select>
           </label>
         ))}
-        <button className="button button-green" disabled={busy}>
-          Save roles
-        </button>
+        {(write || remove) && (
+          <button className="button button-green" disabled={busy}>
+            Save roles
+          </button>
+        )}
       </form>
     </>
   )
 }
 
-function Signups({ events, onExpired }) {
+function Signups({ events, onExpired, general }) {
   const [event, setEvent] = useState(
-    String(events.find((e) => e.date >= stLouisDate())?.id || events[0]?.id || 'general'),
+    String(events.find((e) => e.date >= stLouisDate())?.id || events[0]?.id || (general ? 'general' : '')),
   )
   const [rows, setRows] = useState(null)
   const [error, setError] = useState('')
@@ -475,6 +554,7 @@ function Signups({ events, onExpired }) {
     let active = true
     setRows(null)
     setError('')
+    if (!event) return
     api('admin/roster/' + event)
       .then((d) => {
         if (active) setRows(d)
@@ -491,28 +571,33 @@ function Signups({ events, onExpired }) {
   return (
     <>
       <h2>Signups and pledges</h2>
-      <select
-        className="roster-picker"
-        aria-label="Signups for"
-        value={event}
-        onChange={(e) => setEvent(e.target.value)}
-      >
-        <option value="general">TAGS general fund</option>
-        {events.map((ev) => (
-          <option value={ev.id} key={ev.id}>
-            {ev.title} · {eventDateLabel(ev.date)}
-          </option>
-        ))}
-      </select>
+      {!event ? (
+        <p>No events available.</p>
+      ) : (
+        <select
+          className="roster-picker"
+          aria-label="Signups for"
+          value={event}
+          onChange={(e) => setEvent(e.target.value)}
+        >
+          {general && <option value="general">TAGS general fund</option>}
+          {events.map((ev) => (
+            <option value={ev.id} key={ev.id}>
+              {ev.title} · {eventDateLabel(ev.date)}
+            </option>
+          ))}
+        </select>
+      )}
       {error && (
         <p role="alert" className="problem">
           {error}
         </p>
       )}
-      {!rows && !error && <p>Loading…</p>}
+      {event && !rows && !error && <p>Loading…</p>}
       {rows &&
         Object.entries({ rsvps: 'RSVPs', volunteers: 'Volunteers', pledges: 'Contribution pledges' }).map(
           ([key, title]) =>
+            rows[key] &&
             (event !== 'general' || key === 'pledges') && (
               <section className="roster" key={key}>
                 <h3>{title}</h3>
@@ -557,7 +642,18 @@ function Signups({ events, onExpired }) {
 
 export default function Admin({ organization }) {
   const [data, setData] = useState(null)
-  const [tab, setTab] = useState('Members')
+  const [requestedTab, setTab] = useState('Members')
+  const can = (key, action) => allowed(data.permissions, key, action)
+  const visible = data
+    ? tabs.filter(([name, , key]) => {
+        if (name === 'User access') return data.isAdmin
+        if (name === 'Signups') return rosterFeatures.some((k) => can(k))
+        return (
+          can(key) || can(key, 'WRITE') || (['trustees', 'committee'].includes(key) && can(key, 'DELETE'))
+        )
+      })
+    : []
+  const tab = visible.some(([name]) => name === requestedTab) ? requestedTab : visible[0]?.[0]
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(true)
@@ -647,7 +743,7 @@ export default function Admin({ organization }) {
               </button>
             </div>
             <nav aria-label="Administration">
-              {tabs.map(([name, Icon]) => (
+              {visible.map(([name, Icon]) => (
                 <button
                   key={name}
                   aria-pressed={tab === name}
@@ -683,18 +779,43 @@ export default function Admin({ organization }) {
           )
         ) : (
           <section className="admin-panel" aria-busy={busy}>
-            {tab === 'Members' && (
+            {!tab && (
+              <p>No dashboard tools are available for your permissions. Contact a TAGS administrator.</p>
+            )}
+            {tab === 'User access' && (
+              <UserAccess save={save} busy={busy} version={version} onExpired={expire} />
+            )}
+            {tab === 'Members' && !can('members') && (
+              <WriteApplication key={version} busy={busy} save={save} />
+            )}
+            {tab === 'Members' && can('members') && (
               <Applications
                 items={data.memberships}
+                write={can('members', 'WRITE')}
                 save={save}
                 busy={busy}
                 emailConfigured={data.emailConfigured}
               />
             )}
-            {tab === 'Events' && <EventsPanel key={version} items={data.events} save={save} busy={busy} />}
+            {tab === 'Events' && (
+              <EventsPanel
+                write={can('events', 'WRITE')}
+                key={version}
+                items={data.events}
+                save={save}
+                busy={busy}
+              />
+            )}
             {tab === 'Trustees' && <Trustees key={version} data={data} save={save} busy={busy} />}
             {tab === 'Executives Committee' && <Offices data={data} save={save} busy={busy} />}
-            {tab === 'Signups' && <Signups key={version} events={data.events} onExpired={expire} />}
+            {tab === 'Signups' && (
+              <Signups
+                key={version}
+                events={data.events || data.signupEvents}
+                general={can('pledges')}
+                onExpired={expire}
+              />
+            )}
           </section>
         )}
       </main>

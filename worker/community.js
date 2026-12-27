@@ -69,23 +69,37 @@ export async function addTrustee(db, body, adminId) {
   return trustee
 }
 
-export async function removeTrustee(db, id, body, adminId) {
+export async function removeTrustee(db, id, body, adminId, canVacate) {
+  if (!canVacate)
+    requireThat(
+      !(await query(db, 'SELECT 1 FROM trustee_offices WHERE trustee_id=?', id).first()),
+      'Removing an officer also requires Executives Committee delete access.',
+      403,
+    )
   // The office assignment must still match the one the administrator saw.
   const removed = await query(
     db,
     `UPDATE trustees SET active=0,updated_at=unixepoch(),updated_by=?
      WHERE id=? AND active=1 AND (SELECT revision FROM trustee_offices LIMIT 1)=?
+       AND (?=1 OR NOT EXISTS(SELECT 1 FROM trustee_offices WHERE trustee_id=trustees.id))
      RETURNING id`,
     adminId,
     id,
     numberOf(body.revision),
+    Number(canVacate),
   ).first()
   requireThat(removed, 'The team has changed. Refresh and review the current assignments.', 409)
 }
 
-export async function saveOffices(db, body, adminId) {
+export async function saveOffices(db, body, adminId, write, remove) {
   const { assignments, revision } = body
   requireThat(Array.isArray(assignments) && assignments.length === committee.length)
+  const current = (await query(db, 'SELECT trustee_id FROM trustee_offices ORDER BY rowid').all()).results
+  for (const [i, row] of current.entries()) {
+    if (row.trustee_id !== assignments[i]) {
+      requireThat(assignments[i] === null ? remove : write, 'You cannot make that office change.', 403)
+    }
+  }
   const filled = assignments.filter((id) => id !== null)
   const { results } = await query(db, 'SELECT id FROM trustees WHERE active=1').all()
   const activeIds = new Set(results.map((t) => t.id))
@@ -238,29 +252,30 @@ export async function review(db, id, { status, declineReason }, adminId) {
   requireThat(changed, 'This application is no longer pending. Refresh the list.', 409)
 }
 
-export async function roster(db, id) {
-  const results = await db.batch([
-    query(
+export async function roster(db, id, keys) {
+  const queries = {
+    rsvps: query(
       db,
       `SELECT member_id,first_name,last_name,email,phone,comments,attendee_count,bringing_bathukamma
       FROM rsvp_roster WHERE event_id=? ORDER BY last_name,first_name`,
       id,
     ),
-    query(
+    volunteers: query(
       db,
       `SELECT member_id,first_name,last_name,email,phone,comments,group_name
       FROM volunteer_roster WHERE event_id=? ORDER BY group_name,last_name`,
       id,
     ),
-    query(
+    pledges: query(
       db,
       `SELECT p.member_id,first_name,last_name,email,phone,comments,amount_cents
       FROM contribution_pledges p JOIN users u ON p.user_id=u.id
       WHERE p.event_id IS ? ORDER BY p.id DESC`,
       id,
     ),
-  ])
-  return { rsvps: results[0].results, volunteers: results[1].results, pledges: results[2].results }
+  }
+  const results = await db.batch(keys.map((key) => queries[key]))
+  return Object.fromEntries(keys.map((key, i) => [key, results[i].results]))
 }
 
 // A private ID resolves to its existing user. Manual entry never updates the stored contact.
