@@ -259,7 +259,25 @@
 .record strong {
   font-size: 1.1rem;
 }
-.record h3 {
+.event-year > h3 {
+  margin-top: 26px;
+  padding: 10px 14px 7px;
+  color: var(--forest);
+  background: #f4f7ef;
+  border-left: 4px solid var(--gold);
+  border-radius: 4px;
+}
+.event-year .record:first-of-type {
+  margin-top: 0;
+  border-top: 0;
+}
+.event-year h4 {
+  font: 570 1.5rem/1.1 var(--display);
+  letter-spacing: -0.026em;
+  color: var(--wine);
+}
+.record h3,
+.event-year h4 {
   margin: 6px 0;
 }
 .record p {

@@ -22,6 +22,16 @@ export function upcomingEvents(entries, now) {
     .sort((a, b) => a.date.localeCompare(b.date))
 }
 
+export function adminEventsByYear(entries) {
+  const years = new Map()
+  for (const event of [...entries].sort((a, b) => b.date.localeCompare(a.date))) {
+    const year = event.date.slice(0, 4)
+    if (!years.has(year)) years.set(year, [])
+    years.get(year).push(event)
+  }
+  return [...years]
+}
+
 export function eventDateLabel(date) {
   return new Intl.DateTimeFormat('en-US', {
     dateStyle: 'full', timeZone: 'UTC',

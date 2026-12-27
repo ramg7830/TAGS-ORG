@@ -16,7 +16,7 @@ import {
 import { Brand } from './Header'
 import { api, clockTime } from '../api'
 import { formatDues, plans } from '../content/membership'
-import { eventDateLabel, stLouisDate } from '../content/events'
+import { adminEventsByYear, eventDateLabel, stLouisDate } from '../content/events'
 import Trustees from './Trustees'
 
 const tabs = [
@@ -246,6 +246,7 @@ function EventEditor({ item, save, busy, close }) {
 function EventsPanel({ items, ...props }) {
   const [editing, setEditing] = useState(null)
   if (editing) return <EventEditor {...props} item={editing} close={() => setEditing(null)} />
+  const today = stLouisDate()
   return (
     <>
       <div className="panel-head">
@@ -255,22 +256,27 @@ function EventsPanel({ items, ...props }) {
         </button>
       </div>
       {!items.length && <p className="quiet">Add your first confirmed event or save a draft.</p>}
-      {items.map((e) => (
-        <article className="record" key={e.id}>
-          <div>
-            <span className="form-kicker">
-              {!e.published ? 'Draft' : e.date < stLouisDate() ? 'Past' : 'Published'}
-            </span>
-            <h3>{e.title}</h3>
-            <p>
-              {eventDateLabel(e.date)} {clockTime(e.time)}
-            </p>
-            <p>{e.venue}</p>
-          </div>
-          <button className="button secondary" onClick={() => setEditing(e)}>
-            Edit event
-          </button>
-        </article>
+      {adminEventsByYear(items).map(([year, events]) => (
+        <section className="event-year" key={year} aria-labelledby={'event-year-' + year}>
+          <h3 id={'event-year-' + year}>{year}</h3>
+          {events.map((e) => (
+            <article className="record" key={e.id}>
+              <div>
+                <span className="form-kicker">
+                  {!e.published ? 'Draft' : e.date < today ? 'Past' : 'Published'}
+                </span>
+                <h4>{e.title}</h4>
+                <p>
+                  {eventDateLabel(e.date)} {clockTime(e.time)}
+                </p>
+                <p>{e.venue}</p>
+              </div>
+              <button className="button secondary" onClick={() => setEditing(e)}>
+                Edit event
+              </button>
+            </article>
+          ))}
+        </section>
       ))}
     </>
   )

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { getSiteContent, emailLink } from '../src/content/index.js'
-import { stLouisDate, isEventDate, upcomingEvents, eventDateLabel } from '../src/content/events.js'
+import { stLouisDate, isEventDate, upcomingEvents, adminEventsByYear, eventDateLabel } from '../src/content/events.js'
 
 const data = getSiteContent()
 
@@ -25,6 +25,21 @@ test('events are ordered, retain today, and ignore past, missing or invalid date
   assert.deepEqual(upcomingEvents([], now), [])
   assert.equal(isEventDate('2023-02-29'), false)
   assert.equal(isEventDate('2024-02-29'), true)
+})
+
+test('admin events keep every year and date newest first without changing the signups list', () => {
+  const draft = { id: 1, date: '2025-01-01', published: false }
+  const past = { id: 2, date: '2024-12-31', published: true }
+  const fall = { id: 3, date: '2025-10-04', published: true }
+  const sameDay = { id: 4, date: '2025-10-04', published: false }
+  const future = { id: 5, date: '2099-01-01', published: true }
+  const entries = Object.freeze([draft, past, fall, future, sameDay])
+  assert.deepEqual(adminEventsByYear(entries), [
+    ['2099', [future]],
+    ['2025', [fall, sameDay, draft]],
+    ['2024', [past]],
+  ])
+  assert.deepEqual(adminEventsByYear([]), [])
 })
 
 test('the local event list uses complete, unambiguous dates and unique IDs', () => {
