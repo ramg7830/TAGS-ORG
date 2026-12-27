@@ -1,0 +1,77 @@
+name: Deliver queued TAGS notifications
+on:
+  push:
+    branches: [db-api-changes]
+    paths: [.github/workflows/deliver-queued-membership.yml]
+permissions: {}
+jobs:
+  deliver:
+    if: github.event.before == 'c529d851a8cb29af014baf04b5c9a870fa193326' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Process approved notifications
+        env:
+          MAIL_KEY: ${{ secrets.RESEND_API_KEY }}
+          JOB_DATA: ${{ secrets.TAGS_ONETIME_QUEUE_C529D851 }}
+        run: |
+          node --input-type=module <<'NODE'
+          const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+          const headers = {Authorization:'Bearer '+process.env.MAIL_KEY}
+          const endpoint = 'https://api.resend.com/emails'
+          const jobs = JSON.parse(process.env.JOB_DATA || '[]')
+          const kinds = ['receipt','review','confirmation']
+          if (!process.env.MAIL_KEY || jobs.length !== 3 || jobs.some((row,i) =>
+            row.kind!==kinds[i] || !/^[a-f0-9]{32}$/.test(row.token) ||
+            !/^TAGS-[A-F0-9]{10}$/.test(row.ref) || !/^[^\s,;<>@]+@[^\s,;<>@]+\.[^\s,;<>@]+$/.test(row.address) ||
+            !['Single Annual','Family Annual'].includes(row.plan) || !Number.isInteger(row.year)
+          )) throw Error('Invalid notification configuration')
+          const contact = 'tags.stl@gmail.com'
+          const accepted = new Map()
+          for (const row of jobs) {
+            const details = 'Membership: '+row.year+' '+row.plan+'\nMember ID: '+row.ref
+            const [subject,text] = {
+              receipt: ['We received your '+row.year+' TAGS membership application',
+                'Thank you for applying to join TAGS!\n\n'+details+'\n\nThis is your application receipt. Your application has already been approved. A separate membership confirmation will follow.'],
+              review: ['TAGS membership application received and approved',
+                'A TAGS membership application was submitted and has already been approved by an administrator.\n\n'+details+'\n\nNo further review is needed.'],
+              confirmation: ['Your '+row.year+' TAGS membership is confirmed',
+                'Welcome to TAGS!\n\nYour membership has been approved.\n\n'+details+'\n\nYou can use your Member ID when signing up for events, volunteering or making a contribution. We look forward to seeing you!']
+            }[row.kind]
+            const body = JSON.stringify({from:'TAGS Membership <membership@telanganastl.org>',
+              to:[row.kind==='review'?contact:row.address], reply_to:contact, subject,
+              text:text+'\n\nTelangana Association of Greater St. Louis\n'+contact})
+            try {
+              const result = await fetch(endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
+                headers:{...headers,'Content-Type':'application/json','Idempotency-Key':'tags-membership/'+row.token},body})
+              if (result.ok) {
+                const {id} = await result.json()
+                if (id) {
+                  accepted.set(row.kind,id)
+                  console.log('TAGS_MAIL',row.kind,'accepted',Math.floor(Date.now()/1000))
+                }
+              } else console.log('TAGS_MAIL',row.kind,'rejected',result.status)
+            } catch { console.log('TAGS_MAIL',row.kind,'unconfirmed') }
+            await sleep(1200)
+          }
+          for (const delay of [3000,7000,15000,20000]) {
+            if (!accepted.size) break
+            await sleep(delay)
+            for (const [kind,id] of accepted) {
+              try {
+                const r=await fetch(endpoint+'/'+encodeURIComponent(id),{headers,redirect:'error',signal:AbortSignal.timeout(5000)})
+                if (r.ok) {
+                  const {last_event}=await r.json()
+                  if (['delivered','opened','clicked','bounced','failed','suppressed','complained'].includes(last_event)) {
+                    console.log('TAGS_MAIL',kind,last_event)
+                    accepted.delete(kind)
+                  }
+                } else if (r.status===403) {
+                  accepted.delete(kind)
+                  console.log('TAGS_MAIL',kind,'status-unavailable')
+                }
+              } catch {}
+              await sleep(600)
+            }
+          }
+          NODE
