@@ -26,6 +26,7 @@ import {
 } from '../content/membership'
 import { adminEventsByYear, eventDateLabel, stLouisDate } from '../content/events'
 import Trustees from './Trustees'
+import { Portrait } from './Team'
 import UserAccess from './UserAccess'
 import { allowed, rosterFeatures } from '../content/permissions'
 
@@ -722,7 +723,11 @@ export default function Admin({ organization }) {
           <Brand organization={organization} />
           {data?.profile && (
             <div className="signed-in-profile" role="group" aria-label="Signed in as">
-              <UserRound size={40} aria-hidden="true" />
+              {data.profile.photo ? (
+                <Portrait member={data.profile} />
+              ) : (
+                <UserRound size={40} aria-hidden="true" />
+              )}
               <div>
                 <div className="profile-name">
                   <strong>
@@ -798,7 +803,13 @@ export default function Admin({ organization }) {
               <p>No dashboard tools are available for your permissions. Contact a TAGS administrator.</p>
             )}
             {tab === 'User access' && (
-              <UserAccess save={save} busy={busy} version={version} onExpired={expire} />
+              <UserAccess
+                trustees={data.trustees}
+                save={save}
+                busy={busy}
+                version={version}
+                onExpired={expire}
+              />
             )}
             {tab === 'Members' && !can('members') && (
               <WriteApplication key={version} busy={busy} save={save} />

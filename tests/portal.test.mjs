@@ -1256,6 +1256,86 @@ test('dashboard profile follows the signed-in account and uses its login email',
   await call('admin/dashboard', 'GET', undefined, 401)
 })
 
+test('trustee portraits appear for restricted users without exposing the trustee list', async () => {
+  const { call, login, db } = setup()
+  await login()
+  const path = 'admin/trustees/sharath-rao/photo'
+  const photo = jpegData(await portrait())
+  await call(path, 'PUT', { version: 0, photo })
+  const user = await call(
+    'admin/access',
+    'POST',
+    { ...staff, firstName: 'SHARATH', lastName: 'Rao', permissions: { events: ['WRITE'] } },
+    201,
+  )
+  const accountPath = 'admin/access/' + user.id + '/photo'
+  const signIn = () => call('login', 'POST', { email: staff.email, key: user.key })
+  assert.equal((await call('admin/access')).accounts[0].trusteeId, 'sharath-rao')
+  assert.equal((await call('admin/dashboard')).profile.photo, undefined)
+  await signIn()
+  const d = await call('admin/dashboard')
+  assert.equal(d.profile.photo, '/api/trustees/sharath-rao/photo/1.jpg')
+  assert.equal(d.trustees, undefined)
+  await call(accountPath, 'PUT', { trusteeId: null }, 403)
+  await login()
+  await call(path, 'PUT', { version: 1, photo })
+  await signIn()
+  assert.equal((await call('admin/dashboard')).profile.photo, '/api/trustees/sharath-rao/photo/2.jpg')
+  await login()
+  await call(path, 'DELETE', { version: 2 })
+  await signIn()
+  assert.equal((await call('admin/dashboard')).profile.photo, undefined)
+  assert.equal(
+    db.prepare('SELECT trustee_id FROM user_accounts WHERE user_id=?').get(user.id).trustee_id,
+    'sharath-rao',
+  )
+})
+
+test('only an admin can correct or clear a staff photo link without changing grants or ending sessions', async () => {
+  const { call, account, signIn, login, session } = await limited({ members: ['READ'] })
+  const path = 'admin/access/' + account.id + '/photo'
+  await call('admin/trustees/rakesh-mora/photo', 'PUT', { version: 0, photo: jpegData(await portrait()) })
+  await signIn()
+  const staffSession = session()
+  const profile = async () => (await call('admin/dashboard', 'GET', undefined, 200, staffSession)).profile
+  assert.equal((await profile()).photo, undefined)
+  await login()
+  await call('admin/access/1/photo', 'PUT', { trusteeId: 'rakesh-mora' }, 409)
+  await call(path, 'PUT', { trusteeId: 'missing' }, 400)
+  await call(path, 'PUT', { trusteeId: 'rakesh-mora' })
+  assert.equal((await profile()).photo, '/api/trustees/rakesh-mora/photo/1.jpg')
+  await call(path, 'PUT', { trusteeId: null })
+  assert.deepEqual(await profile(), staff)
+  await call(path, 'PUT', { trusteeId: 'rakesh-mora' })
+  await call('admin/trustees/rakesh-mora', 'DELETE', { revision: 1 })
+  assert.deepEqual(await profile(), staff)
+  await call(path, 'PUT', { trusteeId: 'rakesh-mora' }, 400)
+  const saved = (await call('admin/access')).accounts[0]
+  assert.equal(saved.revision, 1)
+  assert.deepEqual(saved.permissions, { members: ['READ'] })
+})
+
+test('portrait migration connects exact trustee names and leaves shared and unmatched accounts alone', () => {
+  const db = new DatabaseSync(':memory:')
+  const file = '0014_account_trustees.sql'
+  for (const name of readdirSync('database/migrations')
+    .sort()
+    .filter((name) => name < file))
+    db.exec(readFileSync('database/migrations/' + name, 'utf8'))
+  db.exec(`INSERT INTO users(first_name,last_name,email) VALUES
+    ('Sharath','Rao','tags.stl@gmail.com'),('Rakesh','Mora','other@example.org'),('Rakesh','M','new@example.org');
+    INSERT INTO user_accounts(user_id,login_email) SELECT id,email FROM users;`)
+  db.exec(readFileSync('database/migrations/' + file, 'utf8'))
+  assert.deepEqual(
+    db
+      .prepare('SELECT trustee_id FROM user_accounts ORDER BY user_id')
+      .all()
+      .map((r) => r.trustee_id),
+    [null, 'rakesh-mora', null],
+  )
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
+})
+
 test('access management is admin-only and cannot assign roles, expose keys or modify the admin', async () => {
   const { call, account, signIn, db } = await limited({ events: ['READ'] })
   const admin = await call('admin/dashboard')

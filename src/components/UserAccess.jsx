@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Copy, KeyRound, ShieldCheck, UserPlus } from 'lucide-react'
 import { actions, features, allowed } from '../content/permissions'
+import { Portrait } from './Team'
 import { api } from '../api'
 
 function GrantTable({ value, change, busy }) {
@@ -104,7 +105,60 @@ function NewKey({ credential, done }) {
   )
 }
 
-export default function UserAccess({ save, busy, version, onExpired }) {
+function TrusteeOptions({ trustees }) {
+  return trustees.map((t) => (
+    <option value={t.id} key={t.id}>
+      {t.name}
+      {!t.photo ? ' (no photo)' : ''}
+    </option>
+  ))
+}
+
+function AccountPortrait({ account, trustees, save, busy }) {
+  const original = account.trusteeId || ''
+  const [selected, setSelected] = useState(original)
+  const trustee = trustees.find((t) => t.id === selected)
+  return (
+    <form
+      className="account-portrait"
+      onSubmit={(e) => {
+        e.preventDefault()
+        save(
+          'access/' + account.id + '/photo',
+          'PUT',
+          { trusteeId: selected || null },
+          'Profile photo updated.',
+        )
+      }}
+    >
+      <Portrait member={{ photo: trustee?.photo }} />
+      <label>
+        Header photo
+        <select
+          aria-label={'Header photo for ' + account.email}
+          value={selected}
+          disabled={busy}
+          onChange={(e) => setSelected(e.target.value)}
+        >
+          <option value="">Profile icon</option>
+          {selected && !trustee && (
+            <option value={selected} disabled>
+              Inactive trustee
+            </option>
+          )}
+          <TrusteeOptions trustees={trustees} />
+        </select>
+      </label>
+      {original !== selected && (
+        <button className="button secondary" disabled={busy}>
+          Save photo link
+        </button>
+      )}
+    </form>
+  )
+}
+
+export default function UserAccess({ save, busy, version, onExpired, trustees }) {
   const [accounts, setAccounts] = useState(null)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(null)
@@ -147,6 +201,7 @@ export default function UserAccess({ save, busy, version, onExpired }) {
       )
     } else {
       const body = Object.fromEntries(new FormData(e.currentTarget))
+      if (!body.trusteeId) delete body.trusteeId
       save('access', 'POST', { ...body, permissions: grants }, 'Account created.', ({ key }) => {
         setEditing(null)
         setCredential({ key, email: body.email })
@@ -186,6 +241,24 @@ export default function UserAccess({ save, busy, version, onExpired }) {
         <form onSubmit={submit}>
           {!editing.id && (
             <div className="tags-form">
+              <label className="wide">
+                Trustee profile
+                <select
+                  name="trusteeId"
+                  defaultValue=""
+                  onChange={(e) => {
+                    const trustee = trustees.find((t) => t.id === e.target.value)
+                    if (!trustee) return
+                    const [first, ...rest] = trustee.name.split(' ')
+                    const inputs = e.target.form.elements
+                    inputs.firstName.value = first
+                    inputs.lastName.value = rest.join(' ')
+                  }}
+                >
+                  <option value="">Match by full name</option>
+                  <TrusteeOptions trustees={trustees} />
+                </select>
+              </label>
               <label>
                 First name
                 <input name="firstName" required maxLength={80} />
@@ -258,6 +331,13 @@ export default function UserAccess({ save, busy, version, onExpired }) {
                   </p>
                 ))
               )}
+              <AccountPortrait
+                key={account.trusteeId}
+                account={account}
+                trustees={trustees}
+                save={save}
+                busy={busy}
+              />
             </div>
             <div className="record-actions">
               <button className="button secondary" disabled={busy} onClick={() => edit(account)}>

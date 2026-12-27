@@ -1,6 +1,6 @@
 # TAGS database design
 
-[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Annual memberships](migrations/0004_annual_memberships.sql) · [Autofill sessions](migrations/0005_member_autofill_sessions.sql) · [Participation IDs](migrations/0006_participation_member_ids.sql) · [Trustees](migrations/0007_trustees.sql) · [Trustee photos](migrations/0008_trustee_photos.sql) · [Membership emails](migrations/0009_membership_emails.sql) · [Approval alerts](migrations/0010_approval_alerts.sql) · [Decline notifications](migrations/0011_decline_notifications.sql) · [Approval reason](migrations/0012_approval_reason.sql) · [Staff access](migrations/0013_staff_access.sql) · [Example records and reports](example.sql)
+[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Annual memberships](migrations/0004_annual_memberships.sql) · [Autofill sessions](migrations/0005_member_autofill_sessions.sql) · [Participation IDs](migrations/0006_participation_member_ids.sql) · [Trustees](migrations/0007_trustees.sql) · [Trustee photos](migrations/0008_trustee_photos.sql) · [Membership emails](migrations/0009_membership_emails.sql) · [Approval alerts](migrations/0010_approval_alerts.sql) · [Decline notifications](migrations/0011_decline_notifications.sql) · [Approval reason](migrations/0012_approval_reason.sql) · [Staff access](migrations/0013_staff_access.sql) · [Account portraits](migrations/0014_account_trustees.sql) · [Example records and reports](example.sql)
 
 Use one profile per person and one event per dated celebration. For example, a person can volunteer for two Bathukamma groups, give twice, and RSVP for four people. That adds **one volunteer, four attendees, and the sum of both gifts** to the event report.
 
@@ -83,6 +83,8 @@ Migration 0013 adds `staff_access` for non-admin sign-ins. Each account has an i
 
 A revision guards against stale changes. Saving a new map, including an empty map to revoke access, or rotating a key ends active sessions. The dashboard omits private data for features without READ. Public trustee names and officer assignments are also available for actions on the public team. A signup reader without Events READ gets a picker containing only published event IDs, names and dates. See [the permission table](../README.md#staff-sign-ins-and-permissions).
 
+Migration 0014 links existing sign-ins by exact normalized trustee name, excluding the shared TAGS address. The nullable `user_accounts.trustee_id` points to the public roster. The dashboard sends the current versioned photo URL only when the linked trustee is active and has a photo. The link has no effect on login rights, permissions or session lifetime.
+
 Use the [Worker entry point](../worker/index.js) for route definitions. The public catalog and active trustee portraits are readable without signing in. Send JSON writes from the same origin with `X-TAGS-Request: 1`. The request body limit is 16 KiB. Trustee creation and photo upload accept up to 140,000 bytes to accommodate a base64 JPEG. The rate limit bindings allow 8 login attempts and 30 public submissions per minute per client IP per Cloudflare location. These limits are best effort. Watch for shared networks at events. Review retention of contact details and login history with TAGS before collecting real submissions.
 
 | Route | Purpose |
@@ -98,8 +100,9 @@ Use the [Worker entry point](../worker/index.js) for route definitions. The publ
 | POST /api/pledges | Event or general pledge in USD. The request UUID prevents duplicate retries. Pledges are separate from funds received. |
 | POST /api/login | Email and generated sign-in key for an enabled admin or staff user |
 | GET /api/admin/access | Admin only. List delegated accounts with current permissions and revision. |
-| POST /api/admin/access | Admin only. Send `firstName`, `lastName`, `email` and `permissions`. Returns the new account ID and key once. |
+| POST /api/admin/access | Admin only. Send `firstName`, `lastName`, `email` and `permissions`. Pass `trusteeId` to select an active trustee or omit it to match by full name. Returns the new account ID and key once. |
 | PUT /api/admin/access/:id | Admin only. Replace `permissions` at the supplied `revision`. Use `{}` for the permissions value to revoke access. |
+| PUT /api/admin/access/:id/photo | Admin only. Set `trusteeId` to an active trustee ID or `null` to unlink a staff photo. |
 | POST /api/admin/access/:id/key | Admin only. Send `revision` to replace a delegated account’s key. |
 | POST /api/admin/logout | End the current session and clear its cookie |
 | GET /api/admin/dashboard | Effective permissions and permitted records, including up to 200 applications for Members readers |

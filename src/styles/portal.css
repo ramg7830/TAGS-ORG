@@ -178,6 +178,10 @@
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
+.signed-in-profile > .portrait {
+  --diameter: 46px;
+  flex: none;
+}
 .signed-in-profile > svg {
   flex: none;
   padding: 8px;
@@ -886,3 +890,16 @@
   .grants thead th { font-size:.7rem; white-space:nowrap; }
   .grants td { min-width:44px; }
 }
+
+.account-portrait {
+  --diameter: 42px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.account-portrait .portrait { flex: none; }
+.account-portrait label { flex: 1; min-width: min(100%, 190px); }
+.account-portrait select { display: block; width: 100%; max-width: 100%; }
+.access-record > div { min-width: 0; }

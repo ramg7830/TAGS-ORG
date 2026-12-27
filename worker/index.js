@@ -14,7 +14,7 @@ import {
   saveOffices,
   submit,
 } from './community.js'
-import { accessFor, createAccount, listAccounts, changeAccount, enforce } from './access.js'
+import { accessFor, createAccount, listAccounts, changeAccount, linkPortrait, enforce } from './access.js'
 import { allowed, rosterFeatures } from '../src/content/permissions.js'
 import { digest, Problem, json, numberOf, requireThat } from './common.js'
 
@@ -120,12 +120,14 @@ async function api(request, env, url, ctx) {
     const rosterKeys = rosterFeatures.filter((key) => can(key))
     const canAssign = can('committee', 'WRITE')
     const canVacate = can('committee', 'DELETE')
-    const account = /^\/api\/admin\/access\/(\d+)(\/key)?$/.exec(path)
+    const account = /^\/api\/admin\/access\/(\d+)(\/key|\/photo)?$/.exec(path)
     if (path === '/api/admin/access' || account) {
       requireThat(access.isAdmin, 'Only administrators manage user access.', 403)
       if (!account && method === 'GET') return json(await listAccounts(db))
       if (!account && method === 'POST') return json(await createAccount(db, body, session.user_id), 201)
-      if (account && method === (account[2] ? 'POST' : 'PUT'))
+      if (account?.[2] === '/photo' && method === 'PUT')
+        return json(await linkPortrait(db, numberOf(account[1]), body))
+      if (account && (account[2] === '/key' ? method === 'POST' : !account[2] && method === 'PUT'))
         return json(await changeAccount(db, numberOf(account[1]), body, session.user_id, Boolean(account[2])))
       throw new Problem(404, 'Unknown endpoint.')
     }

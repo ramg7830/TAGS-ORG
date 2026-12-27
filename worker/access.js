@@ -1,4 +1,5 @@
 import { actions, features, allPermissions, allowed } from '../src/content/permissions.js'
+import { portraitUrl } from './portraits.js'
 import { query, requireThat, field, emailOf, digest, hex, numberOf } from './common.js'
 
 export const adminIds = `SELECT user_id FROM user_roles JOIN roles ON roles.id=role_id WHERE roles.name='Admin'`
@@ -8,16 +9,20 @@ export async function accessFor(db, id) {
   const row = await query(
     db,
     `SELECT a.user_id IN (${adminIds}) AS admin, s.permissions AS grants,
-      u.first_name AS firstName, u.last_name AS lastName, a.login_email AS email
+      u.first_name AS firstName, u.last_name AS lastName, a.login_email AS email,
+      t.id AS trusteeId, t.photo_version AS photoVersion, t.photo IS NOT NULL AS hasPhoto
     FROM user_accounts a JOIN users u ON u.id=a.user_id
     LEFT JOIN staff_access s ON s.user_id=a.user_id
+    LEFT JOIN trustees t ON t.id=a.trustee_id AND t.active=1
     WHERE a.user_id=? AND a.disabled_at IS NULL AND a.verified_at IS NOT NULL`,
     id,
   ).first()
   requireThat(row && (row.admin || (row.grants && row.grants !== '{}')), 'Please sign in again.', 401)
   const permissions = row.admin ? allPermissions : JSON.parse(row.grants)
   const { firstName, lastName, email } = row
-  return { isAdmin: Boolean(row.admin), permissions, profile: { firstName, lastName, email } }
+  const profile = { firstName, lastName, email }
+  if (row.hasPhoto) profile.photo = portraitUrl(row.trusteeId, row.photoVersion)
+  return { isAdmin: Boolean(row.admin), permissions, profile }
 }
 
 export function enforce(access, feature, action) {
@@ -48,10 +53,34 @@ export async function listAccounts(db) {
   const { results } = await query(
     db,
     `SELECT s.user_id AS id,u.first_name AS firstName,u.last_name AS lastName,
-    a.login_email AS email,s.permissions,s.revision FROM staff_access s JOIN user_accounts a ON s.user_id=a.user_id
+    a.login_email AS email,a.trustee_id AS trusteeId,s.permissions,s.revision FROM staff_access s JOIN user_accounts a ON s.user_id=a.user_id
     JOIN users u ON u.id=s.user_id WHERE s.user_id NOT IN (${adminIds}) ORDER BY a.login_email`,
   ).all()
   return { accounts: results.map((row) => ({ ...row, permissions: JSON.parse(row.permissions) })) }
+}
+
+async function activeTrustee(db, id) {
+  const row = await query(
+    db,
+    'SELECT id FROM trustees WHERE id=? AND active=1',
+    field(id, 'trustee', 120),
+  ).first()
+  requireThat(row, 'Choose an active trustee.')
+  return row.id
+}
+
+export async function linkPortrait(db, id, body) {
+  const trusteeId = body.trusteeId === null ? null : await activeTrustee(db, body.trusteeId)
+  const updated = await query(
+    db,
+    `UPDATE user_accounts SET trustee_id=?
+    WHERE user_id=? AND user_id IN (SELECT user_id FROM staff_access)
+    AND user_id NOT IN (${adminIds}) RETURNING user_id`,
+    trusteeId,
+    id,
+  ).first()
+  requireThat(updated, 'Staff account unavailable. Refresh and try again.', 409)
+  return { ok: true }
 }
 
 export async function createAccount(db, body, admin) {
@@ -61,6 +90,16 @@ export async function createAccount(db, body, admin) {
   const last = field(body.lastName, 'last name', 80)
   requireThat(!/[\p{Cc}\p{Cf}]/u.test(first + last), 'Check the name.')
   const email = emailOf(body.email)
+  const trusteeId =
+    body.trusteeId !== undefined
+      ? await activeTrustee(db, body.trusteeId)
+      : ((
+          await query(
+            db,
+            'SELECT id FROM trustees WHERE active=1 AND name_key=?',
+            (first + ' ' + last).normalize('NFC').replace(/\s+/g, ' ').toLowerCase(),
+          ).first()
+        )?.id ?? null)
   const { key, hash } = await credential()
   // Create a separate identity. Never attach a credential to an unverified public registration.
   const [, , created] = await db.batch([
@@ -75,10 +114,11 @@ export async function createAccount(db, body, admin) {
     ),
     query(
       db,
-      `INSERT INTO user_accounts(user_id,login_email,verified_at,password_hash)
-      SELECT last_insert_rowid(),?,unixepoch(),? WHERE NOT EXISTS(SELECT 1 FROM user_accounts WHERE login_email=?)`,
+      `INSERT INTO user_accounts(user_id,login_email,verified_at,password_hash,trustee_id)
+      SELECT last_insert_rowid(),?,unixepoch(),?,? WHERE NOT EXISTS(SELECT 1 FROM user_accounts WHERE login_email=?)`,
       email,
       hash,
+      trusteeId,
       email,
     ),
     query(

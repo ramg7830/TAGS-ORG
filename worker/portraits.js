@@ -76,6 +76,10 @@ export async function savePortrait(db, id, body, adminId, remove) {
   requireThat(updated, 'The trustee or photo changed. Refresh before editing.', 409)
 }
 
+export function portraitUrl(id, version) {
+  return `/api/trustees/${id}/photo/${version}.jpg`
+}
+
 export async function servePortrait(db, id, version) {
   const row = await query(
     db,

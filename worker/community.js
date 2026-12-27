@@ -1,6 +1,6 @@
 import { approvalReason, validDeclineReason } from '../src/content/membership.js'
 import { retryWindow } from './membership-email.js'
-import { decodePortrait } from './portraits.js'
+import { decodePortrait, portraitUrl } from './portraits.js'
 import { apply, lookup, matchMember } from './members.js'
 import { field, emailOf, query, requireThat, numberOf, digest, hex } from './common.js'
 import { stLouisDate, isEventDate } from '../src/content/events.js'
@@ -37,7 +37,7 @@ export async function catalog(db, admin = false) {
     trustees: trustees.results.map(({ id, name, photo_version, hasPhoto }) => ({
       id,
       name,
-      ...(hasPhoto ? { photo: `/api/trustees/${id}/photo/${photo_version}.jpg` } : {}),
+      ...(hasPhoto ? { photo: portraitUrl(id, photo_version) } : {}),
       ...(admin ? { photoVersion: photo_version } : {}),
     })),
     committee: offices.results.map(({ id, role, name }) => ({ id, role, name })),
