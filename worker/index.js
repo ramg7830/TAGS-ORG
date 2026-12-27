@@ -2,6 +2,7 @@ import { deliverMembershipEmails } from './membership-email.js'
 import { servePortrait, savePortrait } from './portraits.js'
 import { forget, remember, sessionHash } from './autofill.js'
 import { lookup, reissue } from './members.js'
+import { issueChallenge } from './login-challenge.js'
 import { login, authorize } from './auth.js'
 import {
   addTrustee,
@@ -77,13 +78,15 @@ async function api(request, env, url, ctx) {
   if (route === 'GET /api/community') return json(await catalog(db))
 
   if (method === 'POST' && !path.startsWith('/api/admin/')) {
-    const signin = path === '/api/login'
+    const challenge = path === '/api/login/challenge'
+    const signin = path === '/api/login' || challenge
     const limiter = signin ? env.SIGNINS : path === '/api/member-lookup' ? env.LOOKUPS : env.SUBMISSIONS
     const ip = request.headers.get('CF-Connecting-IP') || 'local'
-    const { success } = await limiter.limit({ key: ip })
+    const { success } = await limiter.limit({ key: challenge ? 'challenge:' + ip : ip })
     requireThat(success, 'Too many attempts. Please wait a minute and try again.', 429)
     const body = await readBody(request, url)
-    if (signin) return login(request, db, body)
+    if (challenge) return issueChallenge(env)
+    if (signin) return login(request, env, body)
     const session = await sessionHash(request)
     if (path === '/api/member-forget') return json({ ok: true }, 200, await forget(db, session))
     if (path === '/api/member-lookup') {

@@ -51,7 +51,10 @@ function Login({ onLogin, busy }) {
         className="tags-form"
         onSubmit={(e) => {
           e.preventDefault()
-          onLogin(Object.fromEntries(new FormData(e.currentTarget)))
+          const form = e.currentTarget
+          const credentials = Object.fromEntries(new FormData(form))
+          form.elements.key.value = ''
+          onLogin(credentials)
         }}
       >
         <label className="wide">
@@ -60,7 +63,14 @@ function Login({ onLogin, busy }) {
         </label>
         <label className="wide">
           Sign-in key
-          <input type="password" required name="key" autoComplete="current-password" />
+          <input
+            type="password"
+            required
+            name="key"
+            maxLength={64}
+            minLength={64}
+            autoComplete="current-password"
+          />
         </label>
         <button className="button button-green wide" disabled={busy}>
           Sign in

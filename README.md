@@ -26,6 +26,12 @@ See the [database and API guide](database/README.md) for endpoint behavior, admi
 | `npm run build` | Produce the static website in `dist/`. |
 | `npm run preview` | Preview static assets only. Use npm run dev for the full application. |
 
+## Login request privacy
+
+Existing sign-in keys continue to work. On each sign-in, the browser obtains a 90-second challenge and encrypts the key with Web Crypto before submitting `email` and `encryptedKey`. A captured request cannot be reused after the Worker consumes its challenge. The browser still handles the original input, and HTTPS remains required. Treat session cookies, sign-in keys and browser traces as sensitive.
+
+Run `npm run dev` for the local database migration and preview, or restart an already migrated preview with `npm start`. These commands enable an in-memory key for local use only. If a page was open during an upgrade, reload it before signing in. An older tab can still submit the previous request format, which the updated Worker rejects.
+
 ## Staff sign-ins and permissions
 
 Existing admins retain full access. Under **Admin login → User access → Add user**, verify the person’s name and email, select permissions and choose **Create sign-in and email key**. TAGS sends the key directly to the user’s sign-in address through Resend. Admins see the email acceptance status only. Staff use the same login page as administrators.
@@ -68,7 +74,7 @@ To decline a pending application, choose **Decline**, enter a reason of up to 50
 
 1. Add `telanganastl.org` in [Resend Domains](https://resend.com/domains). Publish the sending records Resend supplies in Cloudflare DNS and wait for verification. Keep existing inbound mail routing intact. The sender is `TAGS Membership <membership@telanganastl.org>`. Replies go to the TAGS Gmail inbox.
 2. Create a [Resend API key](https://resend.com/api-keys) with sending access limited to that domain. Save it as the `RESEND_API_KEY` repository secret in [GitHub Actions](https://github.com/ramg7830/TAGS-ORG/settings/secrets/actions). Keep keys out of source files and the frontend.
-3. Apply migrations through 0014 using `npm run db:remote` before publishing. The deployment from `main` installs the key as a Worker secret. If you add or rotate it after release, rerun the deployment. Without a key, the dashboard shows a warning and the Worker leaves mail queued.
+3. Apply migrations through 0015 using `npm run db:remote` before publishing. The deployment from `main` installs the key as a Worker secret. If you add or rotate it after release, rerun the deployment. Without a key, the dashboard shows a warning and the Worker leaves mail queued.
 4. Open **Admin → Members** and refresh to check each email. “Accepted by email provider” means the provider accepted the request. Use [Resend logs](https://resend.com/emails) to check delivery or bounces. Check failed notifications manually.
 
 Local previews use a separate database and never inherit GitHub Actions secrets. `npm test` simulates delivery without contacting Resend. The [database guide](database/README.md) describes retries and expiration. Check [Resend limits](https://resend.com/pricing) before a large registration drive. Each registration uses two emails and each approval or decline uses two more.
@@ -130,10 +136,12 @@ The [deployment workflow](.github/workflows/deploy.yml) runs on pushes to `main`
 
 Store `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in [Actions repository secrets](https://github.com/ramg7830/TAGS-ORG/settings/secrets/actions). Only the deployment step receives these values. Check [deployment runs](https://github.com/ramg7830/TAGS-ORG/actions/workflows/deploy.yml) for results.
 
-For manual deployment, use Node 24 and run `npm ci` from the project root. Sign in with `npx wrangler login` using the Cloudflare account that manages telanganastl.org. Run `npm run deploy` to test, build and publish the site. To check a build locally without publishing, run `npm run build && npx wrangler deploy --dry-run`.
+For manual deployment, use Node 24 and run `npm ci` from the project root. Sign in with `npx wrangler login` using the Cloudflare account that manages telanganastl.org. Run `npm run deploy` to test, build and publish the site. To check a build locally without publishing, run `npm run build && node scripts/deploy.mjs --dry-run`.
 
 [wrangler.jsonc](wrangler.jsonc) serves static assets from `dist/` and handles API requests on [telanganastl.org](https://telanganastl.org/) and [www.telanganastl.org](https://www.telanganastl.org/). Cloudflare manages DNS and HTTPS for both custom domains. The site uses the root domain for search and sharing. After deployment check the homepage, gallery, team and [sharing image](https://telanganastl.org/media/tags-social.jpg).
 
 ## Worker and D1 deployment
+
+Before releasing login privacy, apply migration 0015 and use the deployment workflow or `npm run deploy`. The [deployment script](scripts/deploy.mjs) generates a fresh RSA encryption key for each release and uploads `LOGIN_PRIVATE_JWK` as a Worker secret alongside the code. Never set `LOCAL_LOGIN` in production. No manual GitHub secret is needed for this key. The Worker rejects login attempts if its encryption secret is missing. An in-flight login across a release may need a retry.
 
 The same Worker serves the static site and `/api/*`. The D1 binding in `wrangler.jsonc` points to `tags-org`. The site deploys from `main` only. Before merging database changes, review and apply backward-compatible migrations with `npm run db:remote`. The deployment workflow does not run schema migrations. Confirm an administrator has been provisioned before publishing. No real registrations or credentials belong in the repository.

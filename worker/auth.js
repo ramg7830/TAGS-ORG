@@ -1,13 +1,16 @@
 import { digest, emailOf, hex, json, query, requireThat } from './common.js'
+import { openLogin } from './login-challenge.js'
 import { portalIds } from './access.js'
 
 const lifetime = 8 * 3600
 const cookie = (value, seconds) =>
   `__Host-tags=${value}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${seconds}`
 
-export async function login(request, db, body) {
+export async function login(request, env, body) {
+  const db = env.DB
   const email = emailOf(body.email)
-  const key = typeof body.key === 'string' && /^[0-9a-f]{64}$/.test(body.key) ? body.key : ''
+  const submitted = await openLogin(request, env, body, email)
+  const key = /^[0-9a-f]{64}$/.test(submitted) ? submitted : ''
   const agent = request.headers.get('User-Agent')?.slice(0, 240) ?? null
   // Only server-generated 256-bit credentials can use this verifier.
   const verifier = 'key-v1:' + hex(await digest(key))

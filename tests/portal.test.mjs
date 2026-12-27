@@ -2,12 +2,17 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync, readdirSync } from 'node:fs'
-import { randomBytes, createHash } from 'node:crypto'
+import { randomBytes, createHash, generateKeyPairSync } from 'node:crypto'
 import sharp from 'sharp'
 import worker from '../worker/index.js'
+import { encryptLogin } from '../src/login.js'
+import { api } from '../src/api.js'
 import { stLouisDate } from '../src/content/events.js'
 import { trustees as originalTrustees } from '../src/content/organization.js'
 
+const testPrivateKey = JSON.stringify(
+  generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'jwk' }),
+)
 const origin = 'https://telanganastl.org'
 const person = { firstName: 'Anu', lastName: 'Rao', email: 'anu@example.org', phone: '(314) 555-1212' }
 const event = {
@@ -52,7 +57,13 @@ function setup() {
     },
   }
   const limiter = { limit: () => ({ success: true }) }
-  const env = { DB, SIGNINS: limiter, SUBMISSIONS: limiter, LOOKUPS: limiter }
+  const env = {
+    DB,
+    LOGIN_PRIVATE_JWK: testPrivateKey,
+    SIGNINS: limiter,
+    SUBMISSIONS: limiter,
+    LOOKUPS: limiter,
+  }
   const key = randomBytes(32).toString('hex')
   const hash = 'key-v1:' + createHash('sha256').update(key).digest('hex')
   db.exec(`INSERT INTO users(first_name,last_name,email) VALUES ('System','Admin','anu@example.org');
@@ -61,6 +72,7 @@ function setup() {
     INSERT INTO user_roles SELECT 1,id FROM roles WHERE name='Admin';`)
   let cookie = ''
   let autofillCookie = ''
+  let challengeCookie = ''
   const background = []
   const ctx = { waitUntil: (promise) => background.push(promise) }
   const flush = () => Promise.all(background.splice(0))
@@ -72,7 +84,7 @@ function setup() {
           Origin: origin,
           'Content-Type': 'application/json',
           'X-TAGS-Request': '1',
-          Cookie: cookie,
+          Cookie: [cookie, challengeCookie].filter(Boolean).join('; '),
           ...headers,
         },
         body: JSON.stringify(body),
@@ -83,6 +95,14 @@ function setup() {
     const data = await r.json()
     assert.equal(r.status, expected, method + ' ' + path + ' ' + JSON.stringify(data))
     const autofill = r.headers.get('Set-Cookie')
+    if (path === 'login/challenge' && r.ok) {
+      assert.equal(r.headers.get('Cache-Control'), 'no-store')
+      assert.match(
+        autofill,
+        /^__Host-tags-login=[0-9a-f]{64}; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=90$/,
+      )
+      challengeCookie = autofill.split(';')[0]
+    }
     if (autofill?.startsWith('__Host-tags-autofill=')) {
       assert.match(autofill, /Secure; HttpOnly; SameSite=Strict; Max-Age=(1800|0)$/)
       autofillCookie = autofill.split(';')[0]
@@ -94,7 +114,12 @@ function setup() {
     }
     return data
   }
-  const login = (expected = 200) => call('login', 'POST', { email: person.email, key }, expected)
+  async function signInAs(credentials, expected = 200) {
+    const start = await call('login/challenge', 'POST', {}, expected === 429 ? 429 : 200)
+    if (expected === 429) return start
+    return call('login', 'POST', await encryptLogin(start, credentials), expected)
+  }
+  const login = (expected = 200) => signInAs({ email: person.email, key }, expected)
   return {
     db,
     env,
@@ -102,18 +127,21 @@ function setup() {
     login,
     flush,
     session: () => ({ Cookie: cookie }),
+    signInAs,
+    challenge: () => ({ Cookie: challengeCookie }),
+    key,
     browser: () => ({ Cookie: autofillCookie }),
   }
 }
 
 test('admin access requires a valid session and current role, and rejects cross-site writes', async () => {
-  const { call, db, login, env } = setup()
+  const { signInAs, call, db, login, env } = setup()
   await call('admin/dashboard', 'GET', undefined, 401)
   await call('admin/events', 'POST', event, 401)
   await call('admin/memberships/1', 'PATCH', { status: 'approved' }, 401)
   await call('admin/offices', 'PUT', {}, 401)
   await call('admin/roster/general', 'GET', undefined, 401)
-  await call('login', 'POST', { email: person.email, key: 'invalid' }, 401)
+  await signInAs({ email: person.email, key: 'invalid' }, 401)
   await login()
   await call('admin/dashboard')
   await call('admin/events', 'POST', event, 403, { Origin: 'https://example.org' })
@@ -921,7 +949,7 @@ test('manual attribution requires all four fields, accepts legacy members and sk
 })
 
 test('renewals and all three other forms reuse one verified user without granting account access', async () => {
-  const { call, login, db } = setup()
+  const { signInAs, call, login, db } = setup()
   await login()
   await call('admin/events', 'POST', event, 201)
   await call('admin/logout', 'POST', {})
@@ -957,7 +985,7 @@ test('renewals and all three other forms reuse one verified user without grantin
   assert.equal(db.prepare('SELECT COUNT(*) n FROM memberships WHERE user_id=2').get().n, 2)
   assert.equal((await call('member-lookup', 'POST', { memberId })).email, person.email)
   await call('admin/dashboard', 'GET', undefined, 401)
-  await call('login', 'POST', { email: person.email, key: memberId }, 401)
+  await signInAs({ email: person.email, key: memberId }, 401)
   await login()
   await call('admin/memberships/1', 'PATCH', { status: 'approved' })
   await call('admin/memberships/2', 'PATCH', { status: 'approved' })
@@ -1245,7 +1273,7 @@ async function limited(t, permissions) {
   const result = await app.call('admin/access', 'POST', { ...staff, permissions }, 201)
   assert.deepEqual(result, { id: result.id, emailAccepted: true })
   const key = mailedKey(messages[0])
-  const signIn = (expected = 200) => app.call('login', 'POST', { email: staff.email, key }, expected)
+  const signIn = (expected = 200) => app.signInAs({ email: staff.email, key }, expected)
   return { ...app, signIn, account: result, messages }
 }
 
@@ -1265,7 +1293,7 @@ test('dashboard profile follows the signed-in account and uses its login email',
 })
 
 test('trustee portraits appear for restricted users without exposing the trustee list', async (t) => {
-  const { call, login, db, env } = setup()
+  const { signInAs, call, login, db, env } = setup()
   const messages = captureEmail(t, env)
   await login()
   const path = 'admin/trustees/sharath-rao/photo'
@@ -1278,7 +1306,7 @@ test('trustee portraits appear for restricted users without exposing the trustee
     201,
   )
   const accountPath = 'admin/access/' + user.id + '/photo'
-  const signIn = () => call('login', 'POST', { email: staff.email, key: mailedKey(messages[0]) })
+  const signIn = () => signInAs({ email: staff.email, key: mailedKey(messages[0]) })
   assert.equal((await call('admin/access')).accounts[0].trusteeId, 'sharath-rao')
   assert.equal((await call('admin/dashboard')).profile.photo, undefined)
   await signIn()
@@ -1411,7 +1439,7 @@ test('independent access filters each dashboard and roster, including write-only
 })
 
 test('read-only users cannot mutate and access changes revoke sessions and stale keys', async (t) => {
-  const { call, signIn, login, account, session, messages } = await limited(t, {
+  const { signInAs, call, signIn, login, account, session, messages } = await limited(t, {
     members: ['READ'],
     events: ['READ'],
     trustees: ['READ'],
@@ -1446,10 +1474,10 @@ test('read-only users cannot mutate and access changes revoke sessions and stale
   const replacement = mailedKey(messages[1])
   assert.notEqual(replacement, mailedKey(messages[0]))
   await signIn(401)
-  await call('login', 'POST', { email: staff.email, key: replacement })
+  await signInAs({ email: staff.email, key: replacement })
   await login()
   await call(path, 'PUT', { revision: 3, permissions: {} })
-  await call('login', 'POST', { email: staff.email, key: replacement }, 401)
+  await signInAs({ email: staff.email, key: replacement }, 401)
   assert.equal((await call('admin/access')).accounts[0].revision, 4)
 })
 
@@ -1533,7 +1561,7 @@ test('staff keys go only to the sign-in inbox and never into admin responses, UR
 })
 
 test('missing or rejected email never creates a sign-in or invalidates the working key', async (t) => {
-  const { call, login, env, db, session } = setup()
+  const { signInAs, call, login, env, db, session } = setup()
   const body = { ...staff, permissions: { events: ['READ'] } }
   await login()
   await call('admin/access', 'POST', body, 503)
@@ -1547,7 +1575,7 @@ test('missing or rejected email never creates a sign-in or invalidates the worki
   assert.equal(db.prepare('SELECT count(*) n FROM users').get().n, 1)
   await call('admin/access', 'POST', body, 201)
   const key = mailedKey(messages[1])
-  await call('login', 'POST', { email: staff.email, key })
+  await signInAs({ email: staff.email, key })
   const previous = session()
   await login()
   const path = 'admin/access/2/key'
@@ -1559,11 +1587,11 @@ test('missing or rejected email never creates a sign-in or invalidates the worki
   assert.equal(messages.length, 4)
   assert.equal((await call('admin/access')).accounts[0].revision, 1)
   await call('admin/dashboard', 'GET', undefined, 200, previous)
-  await call('login', 'POST', { email: staff.email, key })
+  await signInAs({ email: staff.email, key })
 })
 
 test('an account change while a replacement email is in flight keeps the new key inactive', async (t) => {
-  const { call, login, env, db } = setup()
+  const { signInAs, call, login, env, db } = setup()
   const messages = captureEmail(t, env, (n) => {
     if (n === 2) db.exec('UPDATE staff_access SET revision=revision+1 WHERE user_id=2')
     return Response.json({ id: 'accepted-' + n })
@@ -1572,6 +1600,69 @@ test('an account change while a replacement email is in flight keeps the new key
   await call('admin/access', 'POST', { ...staff, permissions: { events: ['READ'] } }, 201)
   await call('admin/access/2/key', 'POST', { revision: 1 }, 409)
   assert.equal((await call('admin/access')).accounts[0].revision, 2)
-  await call('login', 'POST', { email: staff.email, key: mailedKey(messages[1]) }, 401)
-  await call('login', 'POST', { email: staff.email, key: mailedKey(messages[0]) })
+  await signInAs({ email: staff.email, key: mailedKey(messages[1]) }, 401)
+  await signInAs({ email: staff.email, key: mailedKey(messages[0]) })
+})
+
+test('login requires a fresh browser challenge, rejects plaintext and never publishes the private key', async () => {
+  const { call, env, key } = setup()
+  const challenge = await call('login/challenge', 'POST', {})
+  assert.deepEqual(Object.keys(challenge).sort(), ['nonce', 'publicKey'])
+  assert.deepEqual(Object.keys(challenge.publicKey).sort(), ['e', 'kty', 'n'])
+  assert.match(challenge.nonce, /^[a-f0-9]{64}$/)
+  await call('login', 'POST', { email: person.email, key }, 400)
+  await call('login/challenge', 'POST', {}, 403, { Origin: 'https://example.org' })
+  delete env.LOGIN_PRIVATE_JWK
+  await call('login/challenge', 'POST', {}, 503)
+})
+
+test('browser submits only ciphertext, with no reusable key or key digest in requests', async (t) => {
+  const { env, key } = setup()
+  const calls = []
+  let cookie = ''
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    calls.push({ path, options })
+    const r = await worker.fetch(
+      new Request(origin + path, {
+        ...options,
+        headers: { ...options.headers, Origin: origin, Cookie: cookie },
+      }),
+      env,
+    )
+    cookie = r.headers.get('Set-Cookie')?.split(';')[0] || ''
+    return r
+  })
+  const credentials = { email: person.email, key }
+  assert.deepEqual(await api('login', 'POST', credentials), { ok: true })
+  assert.match(cookie, /^__Host-tags=/)
+  assert.deepEqual(
+    calls.map((c) => c.path),
+    ['/api/login/challenge', '/api/login'],
+  )
+  assert.deepEqual(Object.keys(JSON.parse(calls[1].options.body)).sort(), ['email', 'encryptedKey'])
+  assert(!JSON.stringify(calls).includes(key))
+  assert(!JSON.stringify(calls).includes(createHash('sha256').update(key).digest('hex')))
+})
+
+test('login ciphertext requires its original cookie, email and unused unexpired challenge', async () => {
+  const { call, challenge, db, key } = setup()
+  const encrypt = async () =>
+    encryptLogin(await call('login/challenge', 'POST', {}), { email: person.email, key })
+  const first = await encrypt()
+  const cookie = challenge()
+  await call('login', 'POST', first, 401, { Cookie: '' })
+  await call('login', 'POST', first, 200, cookie)
+  await call('login', 'POST', first, 401, cookie)
+  const second = await encrypt()
+  assert.notEqual(first.encryptedKey, second.encryptedKey)
+  await call('login', 'POST', first, 401)
+  await call('login', 'POST', second, 401)
+  const expired = await encrypt()
+  db.exec('UPDATE login_challenges SET expires_at=unixepoch()-1')
+  await call('login', 'POST', expired, 401)
+  const last = await encrypt()
+  assert.equal(db.prepare('SELECT count(*) AS n FROM login_challenges').get().n, 1)
+  await call('login', 'POST', { ...last, email: 'other@example.org' }, 401)
+  await call('login', 'POST', last, 401)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM login_sessions').get().n, 1)
 })

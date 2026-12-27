@@ -1,9 +1,16 @@
+import { encryptLogin } from './login.js'
+
 export async function api(path, method = 'GET', data) {
+  if (path === 'login') {
+    const challenge = await api('login/challenge', 'POST', {})
+    data = await encryptLogin(challenge, data)
+  }
   const response = await fetch('/api/' + path, {
     method,
     headers: data ? { 'Content-Type': 'application/json', 'X-TAGS-Request': '1' } : {},
     body: data && JSON.stringify(data),
     cache: 'no-store',
+    redirect: 'error',
   })
   if (!response.headers.get('content-type')?.includes('application/json'))
     throw new Error('The TAGS service is unavailable. Please try again later.')
