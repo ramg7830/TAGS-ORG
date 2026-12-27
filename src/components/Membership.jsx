@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import { genders, householdLimit, maxAge, plans } from '../content/membership'
 import { stLouisDate } from '../content/events'
@@ -56,6 +56,7 @@ export function AgeGender({ prefix = '' }) {
 }
 
 export function FamilyMembers({ enabled }) {
+  const nextKey = useRef(0)
   const [keys, setKeys] = useState([])
   const count = keys.length + 1
   return (
@@ -98,7 +99,7 @@ export function FamilyMembers({ enabled }) {
         <button
           type="button"
           className="add-relative"
-          onClick={() => setKeys([...keys, crypto.randomUUID()])}
+          onClick={() => setKeys([...keys, nextKey.current++])}
         >
           <Plus size={18} aria-hidden="true" /> Add family member
         </button>

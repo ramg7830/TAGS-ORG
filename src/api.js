@@ -1,5 +1,19 @@
 import { encryptLogin } from './login.js'
 
+export function pledgeRequestId(source = globalThis.crypto) {
+  if (typeof source?.randomUUID === 'function') return source.randomUUID()
+  if (!source?.getRandomValues) throw new Error('Please update your browser to submit a pledge.')
+
+  // UUID v4 for browsers that only expose getRandomValues.
+  const bytes = source.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  return Array.from(bytes, (byte, index) => {
+    const separator = [4, 6, 8, 10].includes(index) ? '-' : ''
+    return separator + byte.toString(16).padStart(2, '0')
+  }).join('')
+}
+
 export async function api(path, method = 'GET', data) {
   if (path === 'login') {
     const challenge = await api('login/challenge', 'POST', {})

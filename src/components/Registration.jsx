@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { ArrowRight, Check, CalendarDays } from 'lucide-react'
 import { Address, addressFields, ForgetAutofill, MemberLookup, MemberReceipt } from './MemberId'
 import { Dialog } from './Dialogs'
-import { api } from '../api'
+import { api, pledgeRequestId } from '../api'
 import { duesCents, formatDues, plans, zelleRecipient } from '../content/membership'
 import { AgeGender, collectFamily, FamilyMembers, MembershipPlan } from './Membership'
 import { eventDateLabel, upcomingEvents } from '../content/events'
@@ -38,7 +38,7 @@ export default function Registration({ kind, selected, events, onDismiss, email 
   const receipt = useRef(null)
   const [title, cta, success, message] = forms[kind]
   const [eventId, setEventId] = useState(selected || '')
-  const [requestId] = useState(() => crypto.randomUUID())
+  const requestId = useRef(null)
   const [plan, setPlan] = useState('family_annual')
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(null)
@@ -76,7 +76,12 @@ export default function Registration({ kind, selected, events, onDismiss, email 
     setBusy(true)
     setError('')
     try {
-      const receiptData = await api(kind, 'POST', { ...data, requestId, bringing: data.bringing === 'on' })
+      // Retrying a pledge must reuse the same ID to prevent a duplicate.
+      if (pledge) {
+        requestId.current ??= pledgeRequestId()
+        data.requestId = requestId.current
+      }
+      const receiptData = await api(kind, 'POST', { ...data, bringing: data.bringing === 'on' })
       setDone(receiptData)
     } catch (err) {
       if (profile && err.status === 404) {

@@ -1666,3 +1666,16 @@ test('login ciphertext requires its original cookie, email and unused unexpired 
   await call('login', 'POST', last, 401)
   assert.equal(db.prepare('SELECT count(*) AS n FROM login_sessions').get().n, 1)
 })
+
+test('public TAGS pages redirect to HTTPS while local previews still load over HTTP', async () => {
+  const env = { ASSETS: { fetch: () => new Response('TAGS home') } }
+  for (const host of ['telanganastl.org', 'www.telanganastl.org']) {
+    const page = await worker.fetch(new Request('http://' + host + '/?from=invite'), env)
+    assert.equal(page.status, 308)
+    assert.equal(page.headers.get('location'), 'https://' + host + '/?from=invite')
+  }
+  for (const url of ['http://127.0.0.1:8787/', 'https://telanganastl.org/']) {
+    const page = await worker.fetch(new Request(url), env)
+    assert.equal(await page.text(), 'TAGS home')
+  }
+})

@@ -7,7 +7,29 @@ export function Dialog({ title, onDismiss, children, className, navigation }) {
   useLayoutEffect(() => {
     const dialog = ref.current
     const trigger = document.activeElement
-    dialog.showModal()
+    try {
+      dialog.showModal()
+    } catch {
+      // Some mobile browsers lack native modal support. Keep the form usable.
+      dialog.setAttribute('open', '')
+      dialog.setAttribute('aria-modal', 'true')
+      dialog.classList.add('dialog-fallback')
+      const siblings = Array.from(dialog.parentElement.children).filter(el => el !== dialog && !el.inert)
+      for (const sibling of siblings) sibling.inert = true
+      const cancel = event => {
+        if (event.key === 'Escape') onDismiss()
+      }
+      document.addEventListener('keydown', cancel)
+      dialog.querySelector('.close').focus({ preventScroll: true })
+      return () => {
+        document.removeEventListener('keydown', cancel)
+        for (const sibling of siblings) sibling.inert = false
+        dialog.removeAttribute('open')
+        dialog.removeAttribute('aria-modal')
+        dialog.classList.remove('dialog-fallback')
+        trigger?.focus({ preventScroll: true })
+      }
+    }
     return () => {
       dialog.close()
       trigger?.focus({ preventScroll: true })

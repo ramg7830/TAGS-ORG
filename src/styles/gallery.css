@@ -64,6 +64,7 @@ dialog {
   padding: 0;
   width: min(1100px, 94vw);
   max-width: none;
+  max-height: 94vh;
   max-height: 94dvh;
   overflow: auto;
   border-radius: 12px;
@@ -73,6 +74,15 @@ dialog {
   overscroll-behavior: contain;
 }
 dialog::backdrop { background: #140609df; }
+dialog.dialog-fallback {
+  display: block;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  z-index: 300;
+  box-shadow: 0 0 0 100vmax #140609df;
+}
 .dialog-body { position: relative; }
 dialog .icon-button.close {
   position: absolute;

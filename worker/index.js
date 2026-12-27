@@ -232,6 +232,10 @@ export default {
   },
   async fetch(request, env, ctx) {
     const url = new URL(request.url)
+    if (url.protocol === 'http:' && ['telanganastl.org', 'www.telanganastl.org'].includes(url.hostname)) {
+      url.protocol = 'https:'
+      return Response.redirect(url.href, 308)
+    }
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request)
     try {
       return await api(request, env, url, ctx)
