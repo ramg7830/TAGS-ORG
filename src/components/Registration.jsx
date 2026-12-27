@@ -99,6 +99,11 @@ export default function Registration({ kind, selected, events, onDismiss, email 
             </p>
           )}
           <p>{message}</p>
+          {member && !done.emailQueued && (
+            <p className="problem">
+              Email delivery is paused. Your application is saved. You don’t need to submit it again.
+            </p>
+          )}
           {done.emailQueued && (
             <p>
               We’ll email you an application receipt and send a confirmation once your membership is approved.
