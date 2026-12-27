@@ -3,7 +3,7 @@ import { plans } from '../src/content/membership.js'
 import { emailOf, query } from './common.js'
 
 const sender = 'TAGS Membership <membership@telanganastl.org>'
-const retryWindow = 23 * 3600
+export const retryWindow = 23 * 3600
 
 function message(row) {
   const plan = plans[row.plan] || 'Life membership'
@@ -43,7 +43,7 @@ async function send(env, row) {
     env.DB,
     `UPDATE membership_emails
       SET next_attempt_at=unixepoch()+120, attempts=attempts+1
-      WHERE id=? AND next_attempt_at<=unixepoch() AND created_at>unixepoch()-?
+      WHERE id=? AND accepted_at IS NULL AND next_attempt_at<=unixepoch() AND created_at>unixepoch()-?
       RETURNING attempts`,
     row.id,
     retryWindow,

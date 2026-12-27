@@ -95,6 +95,7 @@ Use the [Worker entry point](../worker/index.js) for route definitions. The publ
 | PATCH /api/admin/memberships/:id | Decide a pending application once. Record the reviewer and time. |
 | POST /api/admin/events · PUT /api/admin/events/:id | Create or edit an event with its groups. Edits require the current revision. |
 | GET /api/admin/roster/:id | Private RSVP, volunteer and pledge lists. Use `general` for pledges without an event. |
+| POST /api/admin/memberships/:id/emails | Check the selected membership for due email jobs and attempt delivery. Requires an administrator session and a configured Resend key. Receives an empty JSON object. The server selects the recipients. |
 | POST /api/admin/trustees | Supply the public display `name` and optionally `photo` as a JPEG data URL. Active names must be unique after normalizing case and whitespace. Re-adding an inactive name preserves its portrait ID. |
 | PUT /api/admin/trustees/:id/photo | Send `version` from the dashboard trustee's `photoVersion` and `photo` as a JPEG data URL. A stale version returns 409. |
 | DELETE /api/admin/trustees/:id/photo | Send `version` to clear the JPEG and display initials. |

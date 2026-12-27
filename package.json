@@ -13,6 +13,7 @@
     "deploy": "npm test && npm run build && wrangler deploy",
     "db:local": "wrangler d1 migrations apply DB --local && node scripts/import-portraits.mjs --local",
     "db:remote": "wrangler d1 migrations apply DB --remote && node scripts/import-portraits.mjs --remote",
+    "email:local": "bash scripts/local-email.sh",
     "admin": "node scripts/admin.mjs",
     "start": "npm run build && wrangler dev --local"
   },

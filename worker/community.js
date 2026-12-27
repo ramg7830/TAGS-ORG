@@ -1,3 +1,4 @@
+import { retryWindow } from './membership-email.js'
 import { decodePortrait } from './portraits.js'
 import { apply, lookup, matchMember } from './members.js'
 import { field, emailOf, query, requireThat, numberOf, digest, hex } from './common.js'
@@ -197,8 +198,8 @@ export async function membershipList(db) {
         FROM membership_family_members f WHERE f.membership_id=m.id) AS familyMembers,
       (SELECT json_group_object(q.kind, CASE
         WHEN q.accepted_at IS NOT NULL THEN 'accepted'
-        WHEN q.next_attempt_at IS NULL THEN 'failed'
-        WHEN q.attempts>0 THEN 'processing' ELSE 'queued' END)
+        WHEN q.next_attempt_at IS NULL OR q.created_at<=unixepoch()-? THEN 'failed'
+        WHEN q.next_attempt_at<=unixepoch() THEN 'queued' ELSE 'processing' END)
         FROM membership_emails q WHERE q.membership_id=m.id) AS emails,
       m.status, m.comments, u.first_name AS firstName,u.last_name AS lastName,u.email,u.phone,
       c.member_ref AS memberRef, m.payment_transaction_id AS transactionId,
@@ -207,6 +208,7 @@ export async function membershipList(db) {
     LEFT JOIN addresses a ON a.id=m.address_id
     LEFT JOIN member_cards c ON c.user_id=u.id
     ORDER BY m.status='pending' DESC, m.id DESC LIMIT 200`,
+      retryWindow,
     ).all()
   ).results
   return rows.map((row) => ({

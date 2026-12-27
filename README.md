@@ -47,7 +47,13 @@ New applications queue a receipt for the applicant and a review alert for `tags.
 3. Apply migration 0009 using `npm run db:remote` before publishing. The deployment from `main` installs the key as a Worker secret. If you add or rotate it after release, rerun the deployment. Without a key, the dashboard shows a warning and the Worker leaves mail queued.
 4. Open **Admin → Members** and refresh to check each email. “Accepted by email provider” means the provider accepted the request. Use [Resend logs](https://resend.com/emails) to check delivery or bounces. Check failed notifications manually.
 
-Keep the key unset in local development. `npm test` simulates delivery without contacting Resend. The [database guide](database/README.md) describes retries and expiration. Check [Resend limits](https://resend.com/pricing) before a large registration drive. Each approved registration uses three emails.
+Local previews use a separate database and never inherit GitHub Actions secrets. `npm test` simulates delivery without contacting Resend. The [database guide](database/README.md) describes retries and expiration. Check [Resend limits](https://resend.com/pricing) before a large registration drive. Each approved registration uses three emails.
+
+### Sending real email from localhost
+
+By default, local registrations queue notifications without sending. For live testing, run `npm run email:local` in a terminal in this repository. Enter a dedicated sending-only Resend key at the hidden prompt. This creates a private, Git-ignored `.dev.vars` file. If the file already exists, set `RESEND_API_KEY` there manually. Restart Wrangler with `npm start` and refresh **Admin → Members**. New applications and approvals now send real mail from this preview.
+
+Use **Send queued emails** on a membership to process its due notifications. This can send real messages to the member and TAGS. The action skips previously accepted mail and respects the retry window. Local Wrangler does not run the scheduled retry automatically. Never paste keys into chat, commits or command arguments.
 
 ## Before publication
 

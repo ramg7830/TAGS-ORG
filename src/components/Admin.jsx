@@ -75,7 +75,15 @@ function Applications({ items, save, busy, emailConfigured }) {
       <p>Approve a registration here. Track dues and payments separately.</p>
       {!emailConfigured && (
         <p className="problem">
-          Membership emails are paused. Configure the email service to enable sending.
+          Membership emails are paused.{' '}
+          {['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? (
+            <>
+              This local preview needs its own key. Run <code>npm run email:local</code> in TAGS-ORG and
+              restart the preview.
+            </>
+          ) : (
+            'Configure the Resend secret for this Worker.'
+          )}
         </p>
       )}
       {replacement && (
@@ -122,6 +130,23 @@ function Applications({ items, save, busy, emailConfigured }) {
                 {emailLabels[kind]} · {state === 'accepted' ? 'Accepted by email provider' : state}
               </p>
             ))}
+            {emailConfigured && Object.values(m.emails ?? {}).includes('queued') && (
+              <button
+                className="text-link"
+                disabled={busy}
+                type="button"
+                onClick={() =>
+                  save(
+                    'memberships/' + m.id + '/emails',
+                    'POST',
+                    {},
+                    'Checked the queue. See the email status for this membership.',
+                  )
+                }
+              >
+                Send queued emails
+              </button>
+            )}
             {m.amountDueCents != null && <p>Membership fee · {formatDues(m.amountDueCents)}</p>}
             <p>Payment transaction ID · {m.transactionId || 'Not provided on original application'}</p>
             {m.street1 && (

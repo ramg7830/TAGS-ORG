@@ -123,6 +123,12 @@ async function api(request, env, url, ctx) {
     const rosterPath = /^\/api\/admin\/roster\/(general|\d+)$/.exec(path)
     if (method === 'GET' && rosterPath)
       return json(await roster(db, rosterPath[1] === 'general' ? null : numberOf(rosterPath[1])))
+    const mail = /^\/api\/admin\/memberships\/(\d+)\/emails$/.exec(path)
+    if (method === 'POST' && mail) {
+      requireThat(env.RESEND_API_KEY, 'Email is paused in this environment.', 503)
+      await deliverMembershipEmails(env, numberOf(mail[1]))
+      return json({ ok: true })
+    }
     const replacement = /^\/api\/admin\/memberships\/(\d+)\/reissue$/.exec(path)
     if (method === 'POST' && replacement) return json(await reissue(db, numberOf(replacement[1])))
     const member = /^\/api\/admin\/memberships\/(\d+)$/.exec(path)

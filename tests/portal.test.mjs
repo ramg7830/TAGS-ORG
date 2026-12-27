@@ -388,6 +388,33 @@ test('registration sends separate member and TAGS emails and only approval sends
   )
 })
 
+test('only admins can send due mail after enabling email, once for the selected membership', async (t) => {
+  const { call, login, env } = setup()
+  const path = 'admin/memberships/1/emails'
+  await call('memberships', 'POST', registration, 202)
+  await call(
+    'memberships',
+    'POST',
+    { ...registration, email: 'second@example.org', transactionId: 'another' },
+    202,
+  )
+  await call(path, 'POST', {}, 401)
+  await login()
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  await call(path, 'POST', {}, 503)
+  const messages = captureEmail(t, env)
+  await call(path, 'POST', {}, 403, { Origin: 'https://other.example' })
+  await call(path, 'POST', {})
+  await call(path, 'POST', {})
+  assert.deepEqual(
+    messages.map((m) => m.body.to),
+    [[person.email], ['tags.stl@gmail.com'], [person.email]],
+  )
+  const { memberships } = await call('admin/dashboard')
+  assert.equal(memberships.find((m) => m.id === 1).emails.confirmation, 'accepted')
+  assert.equal(memberships.find((m) => m.id === 2).emails.receipt, 'queued')
+})
+
 test('unconfigured delivery queues safely, declines and failed applications never send confirmation', async (t) => {
   const { db, env, call, login, flush } = setup()
   await call('memberships', 'POST', { ...registration, email: 'a,b@example.org' }, 400)
