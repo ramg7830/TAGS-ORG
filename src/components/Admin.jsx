@@ -56,7 +56,12 @@ function Login({ onLogin, busy }) {
   )
 }
 
-const emailLabels = { receipt: 'Application receipt', review: 'TAGS alert', confirmation: 'Confirmation' }
+const emailLabels = {
+  receipt: 'Application receipt',
+  review: 'TAGS alert',
+  confirmation: 'Confirmation',
+  approval: 'TAGS approval alert',
+}
 
 function Applications({ items, save, busy, emailConfigured }) {
   const [status, setStatus] = useState('pending')

@@ -40,14 +40,14 @@ An administrator can replace a lost code from **Members → Approved → Replace
 
 ## Membership email setup
 
-New applications queue a receipt for the applicant and a review alert for `tags.stl@gmail.com`. Approving a pending application queues a confirmation for the member. Declines do not generate a confirmation. Payment verification stays separate.
+New applications queue a receipt for the applicant and a review alert for `tags.stl@gmail.com`. Approving a pending application queues a confirmation for the member and a separate alert for `tags.stl@gmail.com`. The alert identifies the member and the approving admin’s account name, login email and approval time in St. Louis. Use individual administrator accounts to distinguish reviewers. Declines do not generate approval emails. Payment verification stays separate.
 
 1. Add `telanganastl.org` in [Resend Domains](https://resend.com/domains). Publish the sending records Resend supplies in Cloudflare DNS and wait for verification. Keep existing inbound mail routing intact. The sender is `TAGS Membership <membership@telanganastl.org>`. Replies go to the TAGS Gmail inbox.
 2. Create a [Resend API key](https://resend.com/api-keys) with sending access limited to that domain. Save it as the `RESEND_API_KEY` repository secret in [GitHub Actions](https://github.com/ramg7830/TAGS-ORG/settings/secrets/actions). Keep keys out of source files and the frontend.
 3. Apply migration 0009 using `npm run db:remote` before publishing. The deployment from `main` installs the key as a Worker secret. If you add or rotate it after release, rerun the deployment. Without a key, the dashboard shows a warning and the Worker leaves mail queued.
 4. Open **Admin → Members** and refresh to check each email. “Accepted by email provider” means the provider accepted the request. Use [Resend logs](https://resend.com/emails) to check delivery or bounces. Check failed notifications manually.
 
-Local previews use a separate database and never inherit GitHub Actions secrets. `npm test` simulates delivery without contacting Resend. The [database guide](database/README.md) describes retries and expiration. Check [Resend limits](https://resend.com/pricing) before a large registration drive. Each approved registration uses three emails.
+Local previews use a separate database and never inherit GitHub Actions secrets. `npm test` simulates delivery without contacting Resend. The [database guide](database/README.md) describes retries and expiration. Check [Resend limits](https://resend.com/pricing) before a large registration drive. Each approved registration uses four emails.
 
 ### Sending real email from localhost
 

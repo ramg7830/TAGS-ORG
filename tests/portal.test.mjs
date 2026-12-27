@@ -324,7 +324,7 @@ function captureEmail(t, env, respond = () => Response.json({ id: crypto.randomU
   return messages
 }
 
-test('registration sends separate member and TAGS emails and only approval sends confirmation', async (t) => {
+test('registration and approval each send separate member and TAGS emails', async (t) => {
   const { call, login, env, flush, db } = setup()
   const messages = captureEmail(t, env)
   const body = {
@@ -352,10 +352,16 @@ test('registration sends separate member and TAGS emails and only approval sends
   await flush()
   await call('admin/memberships/1', 'PATCH', { status: 'approved' }, 409)
   await worker.scheduled({}, env)
-  assert.equal(messages.length, 3)
+  assert.equal(messages.length, 4)
   assert.deepEqual(messages[2].body.to, [person.email])
   assert.match(messages[2].body.subject, /confirmed/)
-  assert.equal(new Set(messages.map((m) => m.headers['Idempotency-Key'])).size, 3)
+  assert.deepEqual(messages[3].body.to, [contact])
+  assert.match(messages[3].body.subject, /membership approved/i)
+  assert.match(messages[3].body.text, /Anu Rao/)
+  assert.match(messages[3].body.text, /System Admin.*anu@example\.org/)
+  assert.doesNotMatch(messages[3].body.text, /unrelated@example.org/)
+  assert.doesNotMatch(messages[2].body.text, /System Admin|anu@example\.org/)
+  assert.equal(new Set(messages.map((m) => m.headers['Idempotency-Key'])).size, 4)
   for (const { url, method, headers, body } of messages) {
     assert.equal(url, 'https://api.resend.com/emails')
     assert.equal(method, 'POST')
@@ -381,11 +387,59 @@ test('registration sends separate member and TAGS emails and only approval sends
     receipt: 'accepted',
     review: 'accepted',
     confirmation: 'accepted',
+    approval: 'accepted',
   })
   assert.equal(
     db.prepare('SELECT count(*) n FROM membership_emails WHERE accepted_at IS NOT NULL').get().n,
-    3,
+    4,
   )
+})
+
+test('the TAGS approval notice retains the actual reviewer after account and profile changes', async (t) => {
+  const { db, env, call, login } = setup()
+  await call('memberships', 'POST', { ...registration, email: 'member@example.org' }, 202)
+  await login()
+  db.exec("UPDATE users SET email='profile@example.org', first_name='Dana',last_name='Patel' WHERE id=1")
+  await call('admin/memberships/1', 'PATCH', { status: 'approved', reviewed_by: 2, approver: 'Spoof' })
+  db.exec(
+    "UPDATE users SET first_name='New' WHERE id=1; UPDATE user_accounts SET verified_at=NULL,password_hash=NULL,login_email='new@example.org' WHERE user_id=1",
+  )
+  const messages = captureEmail(t, env)
+  await worker.scheduled({}, env)
+  const notices = messages.filter(
+    (m) => m.body.to[0] === 'tags.stl@gmail.com' && /membership approved/i.test(m.body.subject),
+  )
+  assert.equal(notices.length, 1)
+  assert.match(notices[0].body.text, /Dana Patel.*anu@example\.org/)
+  assert.doesNotMatch(notices[0].body.text, /Spoof|profile@example|new@example/)
+  for (const { body } of messages.filter((m) => m.body.to[0] === 'member@example.org'))
+    assert.doesNotMatch(body.text, /Patel|anu@example/)
+})
+
+test('upgrading the email queue preserves previous jobs without retroactive approval notices', () => {
+  const db = new DatabaseSync(':memory:')
+  const migration = '0010_approval_alerts.sql'
+  for (const file of readdirSync('database/migrations')
+    .sort()
+    .filter((f) => f < migration))
+    db.exec(readFileSync('database/migrations/' + file, 'utf8'))
+  db.exec(`INSERT INTO users(first_name,last_name,email) VALUES('A','Member','a@example.org');
+    INSERT INTO user_accounts(user_id,login_email) VALUES(1,'reviewer@example.org');
+    INSERT INTO memberships(user_id,membership_type,membership_year,submitted_at,applicant_age,applicant_gender,payment_transaction_id)
+    VALUES (1,'single_annual',2026,unixepoch(),34,'Female','test-001');
+    UPDATE memberships SET status='approved', reviewed_by=1, reviewed_at=unixepoch();
+    UPDATE membership_emails SET attempts=1,provider_id='abc',accepted_at=unixepoch(),next_attempt_at=NULL WHERE kind='receipt';`)
+  const jobs = () =>
+    db
+      .prepare(
+        'SELECT id,membership_id,kind,send_key,created_at,attempts,next_attempt_at,accepted_at,provider_id FROM membership_emails ORDER BY id',
+      )
+      .all()
+  const original = jobs()
+  assert.equal(original.length, 3)
+  db.exec(readFileSync('database/migrations/' + migration, 'utf8'))
+  assert.deepEqual(jobs(), original)
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
 })
 
 test('only admins can send due mail after enabling email, once for the selected membership', async (t) => {
@@ -408,7 +462,7 @@ test('only admins can send due mail after enabling email, once for the selected 
   await call(path, 'POST', {})
   assert.deepEqual(
     messages.map((m) => m.body.to),
-    [[person.email], ['tags.stl@gmail.com'], [person.email]],
+    [[person.email], ['tags.stl@gmail.com'], [person.email], ['tags.stl@gmail.com']],
   )
   const { memberships } = await call('admin/dashboard')
   assert.equal(memberships.find((m) => m.id === 1).emails.confirmation, 'accepted')

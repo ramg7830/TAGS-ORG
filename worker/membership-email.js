@@ -20,6 +20,26 @@ function message(row) {
       text: `A new ${membership} application was submitted.${reference}\n\nSign in and open Members to review the application and verify the Zelle payment.\nhttps://telanganastl.org/#admin`,
     }
   }
+  if (row.kind === 'approval') {
+    const approved = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Chicago',
+      dateStyle: 'medium',
+      timeStyle: 'long',
+    }).format(new Date(row.created_at * 1000))
+    const name = row.member_name.replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ').trim()
+    return {
+      ...base,
+      to: [contact],
+      subject: `TAGS membership approved for ${row.year}${row.member_ref ? ' · ' + row.member_ref : ''}`,
+      text: [
+        `Approved by ${row.approver_name} (${row.approver_email})`,
+        `Approved on ${approved}`,
+        '',
+        `Member: ${name}${reference}`,
+        `Membership: ${membership}`,
+      ].join('\n'),
+    }
+  }
   const to = [emailOf(row.email)]
   if (row.kind === 'confirmation') {
     return {
@@ -103,7 +123,8 @@ export async function deliverMembershipEmails(env, membershipId) {
   }
   const { results } = await query(
     db,
-    `SELECT q.id,q.kind,q.send_key,m.membership_type AS plan,
+    `SELECT q.id,q.kind,q.send_key,q.created_at,q.approver_name,q.approver_email,
+    u.first_name || ' ' || u.last_name AS member_name,m.membership_type AS plan,
     m.membership_year AS year,u.email,c.member_ref
     FROM membership_emails q JOIN memberships m ON m.id=q.membership_id
     JOIN users u ON u.id=m.user_id LEFT JOIN member_cards c ON c.user_id=u.id

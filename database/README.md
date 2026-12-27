@@ -1,6 +1,6 @@
 # TAGS database design
 
-[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Annual memberships](migrations/0004_annual_memberships.sql) · [Autofill sessions](migrations/0005_member_autofill_sessions.sql) · [Participation IDs](migrations/0006_participation_member_ids.sql) · [Trustees](migrations/0007_trustees.sql) · [Trustee photos](migrations/0008_trustee_photos.sql) · [Membership emails](migrations/0009_membership_emails.sql) · [Example records and reports](example.sql)
+[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Annual memberships](migrations/0004_annual_memberships.sql) · [Autofill sessions](migrations/0005_member_autofill_sessions.sql) · [Participation IDs](migrations/0006_participation_member_ids.sql) · [Trustees](migrations/0007_trustees.sql) · [Trustee photos](migrations/0008_trustee_photos.sql) · [Membership emails](migrations/0009_membership_emails.sql) · [Approval alerts](migrations/0010_approval_alerts.sql) · [Example records and reports](example.sql)
 
 Use one profile per person and one event per dated celebration. For example, a person can volunteer for two Bathukamma groups, give twice, and RSVP for four people. That adds **one volunteer, four attendees, and the sum of both gifts** to the event report.
 
@@ -141,7 +141,7 @@ The example returns an active membership, two volunteer assignments and one even
 
 ## Membership emails
 
-Migration 0009 creates `membership_emails`. Triggers queue a member receipt and an internal review alert with every new public registration, plus a single confirmation on admin approval. The unique membership and message-kind pair prevents duplicate jobs. A rejected or rolled-back submission creates no jobs. Existing records are not backfilled.
+Migration 0009 creates `membership_emails`. Triggers queue a member receipt and an internal review alert with every new public registration, plus a member confirmation on admin approval. Migration 0010 preserves previously queued jobs and adds an internal approval alert. On a pending-to-approved transition, the trigger copies the name and login email of the account identified by `reviewed_by` into the new alert. The API takes that account ID from the authenticated session. Only the TAGS approval email includes the reviewer’s identity, approval time and applicant’s name. The unique membership and message-kind pair prevents duplicate jobs. A rejected or rolled-back submission creates no jobs. Existing records are not backfilled.
 
 The Worker starts sending in the background after a successful commit. A five-minute scheduled task checks for pending mail and retries temporary failures with increasing delays up to one hour. A short database lease prevents simultaneous sends. Retries reuse the [Resend idempotency key](https://resend.com/docs/dashboard/emails/idempotency-keys) and stop 23 hours after the job was created. Expired jobs and permanent provider rejections are marked failed. An absent API key pauses processing without extending the retry window.
 
