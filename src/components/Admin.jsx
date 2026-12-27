@@ -8,6 +8,7 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  UserRound,
   UsersRound,
   Landmark,
   ContactRound,
@@ -719,6 +720,20 @@ export default function Admin({ organization }) {
       <header className="admin-top">
         <div className="wrap">
           <Brand organization={organization} />
+          {data?.profile && (
+            <div className="signed-in-profile" role="group" aria-label="Signed in as">
+              <UserRound size={40} aria-hidden="true" />
+              <div>
+                <div className="profile-name">
+                  <strong>
+                    {data.profile.firstName} {data.profile.lastName}
+                  </strong>
+                  <span>{data.isAdmin ? 'Admin' : 'Staff'}</span>
+                </div>
+                <div className="profile-email">{data.profile.email}</div>
+              </div>
+            </div>
+          )}
           <a href="#home">
             <ArrowLeft size={16} /> Public site
           </a>

@@ -1241,6 +1241,21 @@ async function limited(permissions) {
   return { ...app, signIn, account: result }
 }
 
+test('dashboard profile follows the signed-in account and uses its login email', async () => {
+  const { call, db, signIn } = await limited({ events: ['WRITE'] })
+  db.exec("UPDATE users SET email='other-contact@example.org' WHERE id=1")
+  const admin = await call('admin/dashboard')
+  assert.deepEqual(admin.profile, { firstName: 'System', lastName: 'Admin', email: person.email })
+  assert.equal(admin.isAdmin, true)
+  await signIn()
+  const user = await call('admin/dashboard')
+  assert.deepEqual(user.profile, staff)
+  assert.equal(user.isAdmin, false)
+  assert.equal((await call('community')).profile, undefined)
+  await call('admin/logout', 'POST', {})
+  await call('admin/dashboard', 'GET', undefined, 401)
+})
+
 test('access management is admin-only and cannot assign roles, expose keys or modify the admin', async () => {
   const { call, account, signIn, db } = await limited({ events: ['READ'] })
   const admin = await call('admin/dashboard')

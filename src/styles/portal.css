@@ -168,6 +168,57 @@
   font-weight: 620;
   min-height: 44px;
 }
+.signed-in-profile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding-right: 22px;
+  border-right: 1px solid #ffffff45;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.signed-in-profile > svg {
+  flex: none;
+  padding: 8px;
+  border: 1px solid #f6c04f99;
+  border-radius: 50%;
+  background: #ffffff12;
+  color: var(--gold);
+}
+.profile-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1rem;
+}
+.profile-name span {
+  flex: none;
+  background: #ffedc2;
+  color: var(--wine-dark);
+  font-size: .72rem;
+  font-weight: 750;
+  padding: 2px 8px;
+  border-radius: 12px;
+}
+.profile-email {
+  margin-top: 3px;
+  font-size: .86rem;
+  color: #ffede3;
+}
+@media (min-width: 961px) {
+  .admin-top .wrap { flex-wrap: nowrap; }
+  .admin-top :is(button, a) { flex-shrink: 0; }
+}
+@media (max-width: 960px) {
+  .signed-in-profile {
+    order: 1;
+    flex-basis: 100%;
+    padding: 12px 0 0;
+    border-right: 0;
+    border-top: 1px solid #ffffff45;
+  }
+}
 .admin-top :focus-visible {
   outline-color: white;
 }

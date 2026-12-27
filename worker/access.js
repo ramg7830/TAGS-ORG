@@ -7,15 +7,17 @@ export const portalIds = `${adminIds} UNION SELECT user_id FROM staff_access WHE
 export async function accessFor(db, id) {
   const row = await query(
     db,
-    `SELECT user_id IN (${adminIds}) AS admin,
-    (SELECT permissions FROM staff_access WHERE user_id=?) AS grants
-    FROM user_accounts WHERE user_id=? AND disabled_at IS NULL AND verified_at IS NOT NULL`,
-    id,
+    `SELECT a.user_id IN (${adminIds}) AS admin, s.permissions AS grants,
+      u.first_name AS firstName, u.last_name AS lastName, a.login_email AS email
+    FROM user_accounts a JOIN users u ON u.id=a.user_id
+    LEFT JOIN staff_access s ON s.user_id=a.user_id
+    WHERE a.user_id=? AND a.disabled_at IS NULL AND a.verified_at IS NOT NULL`,
     id,
   ).first()
   requireThat(row && (row.admin || (row.grants && row.grants !== '{}')), 'Please sign in again.', 401)
   const permissions = row.admin ? allPermissions : JSON.parse(row.grants)
-  return { isAdmin: Boolean(row.admin), permissions }
+  const { firstName, lastName, email } = row
+  return { isAdmin: Boolean(row.admin), permissions, profile: { firstName, lastName, email } }
 }
 
 export function enforce(access, feature, action) {
