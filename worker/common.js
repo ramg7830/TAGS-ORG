@@ -20,7 +20,10 @@ export function field(value, name, max, required = true) {
 
 export function emailOf(value) {
   const email = field(value, 'email', 254).toLowerCase()
-  requireThat(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), 'Enter a valid email address.')
+  requireThat(
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !/[\x00-\x1f\x7f<>,;:"]/.test(email),
+    'Enter a valid email address.',
+  )
   return email
 }
 

@@ -99,6 +99,11 @@ export default function Registration({ kind, selected, events, onDismiss, email 
             </p>
           )}
           <p>{message}</p>
+          {done.emailQueued && (
+            <p>
+              We’ll email you an application receipt and send a confirmation once your membership is approved.
+            </p>
+          )}
           {done.memberId && <MemberReceipt memberId={done.memberId.split('.')[0]} />}
           {!member && profile && <ForgetAutofill />}
           <button ref={receipt} className="button button-green" onClick={onDismiss}>

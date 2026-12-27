@@ -56,7 +56,9 @@ function Login({ onLogin, busy }) {
   )
 }
 
-function Applications({ items, save, busy }) {
+const emailLabels = { receipt: 'Application receipt', review: 'TAGS alert', confirmation: 'Confirmation' }
+
+function Applications({ items, save, busy, emailConfigured }) {
   const [status, setStatus] = useState('pending')
   const [replacement, setReplacement] = useState(null)
   const filtered = items.filter((item) => item.status === status)
@@ -71,6 +73,11 @@ function Applications({ items, save, busy }) {
         </select>
       </div>
       <p>Approve a registration here. Track dues and payments separately.</p>
+      {!emailConfigured && (
+        <p className="problem">
+          Membership emails are paused. Configure the email service to enable sending.
+        </p>
+      )}
       {replacement && (
         <div className="replacement">
           <p>Replacement for {replacement.name}. Share the new code privately with the verified member.</p>
@@ -110,6 +117,11 @@ function Applications({ items, save, busy }) {
             )}
             <a href={'mailto:' + m.email}>{m.email}</a> · {m.phone}
             <p>Member ID · {m.memberRef}</p>
+            {Object.entries(m.emails ?? {}).map(([kind, state]) => (
+              <p key={kind}>
+                {emailLabels[kind]} · {state === 'accepted' ? 'Accepted by email provider' : state}
+              </p>
+            ))}
             {m.amountDueCents != null && <p>Membership fee · {formatDues(m.amountDueCents)}</p>}
             <p>Payment transaction ID · {m.transactionId || 'Not provided on original application'}</p>
             {m.street1 && (
@@ -535,7 +547,14 @@ export default function Admin({ organization }) {
           )
         ) : (
           <section className="admin-panel" aria-busy={busy}>
-            {tab === 'Members' && <Applications items={data.memberships} save={save} busy={busy} />}
+            {tab === 'Members' && (
+              <Applications
+                items={data.memberships}
+                save={save}
+                busy={busy}
+                emailConfigured={data.emailConfigured}
+              />
+            )}
             {tab === 'Events' && <EventsPanel key={version} items={data.events} save={save} busy={busy} />}
             {tab === 'Trustees' && <Trustees key={version} data={data} save={save} busy={busy} />}
             {tab === 'Executives Committee' && <Offices data={data} save={save} busy={busy} />}

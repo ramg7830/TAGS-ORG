@@ -30,6 +30,7 @@
       "migrations_dir": "database/migrations"
     }
   ],
+  "triggers": { "crons": ["*/5 * * * *"] },
   "ratelimits": [
     {
       "name": "SUBMISSIONS",

@@ -1,0 +1,115 @@
+import { organization } from '../src/content/organization.js'
+import { plans } from '../src/content/membership.js'
+import { emailOf, query } from './common.js'
+
+const sender = 'TAGS Membership <membership@telanganastl.org>'
+const retryWindow = 23 * 3600
+
+function message(row) {
+  const plan = plans[row.plan] || 'Life membership'
+  const membership = `${row.year} ${plan}`
+  const reference = row.member_ref ? `\nMember ID: ${row.member_ref}` : ''
+  const contact = organization.email
+  const signature = `\n\n${organization.name}\n${contact}`
+  const base = { from: sender, reply_to: contact }
+  if (row.kind === 'review') {
+    return {
+      ...base,
+      to: [contact],
+      subject: `New TAGS membership application for ${row.year}`,
+      text: `A new ${membership} application was submitted.${reference}\n\nSign in and open Members to review the application and verify the Zelle payment.\nhttps://telanganastl.org/#admin`,
+    }
+  }
+  const to = [emailOf(row.email)]
+  if (row.kind === 'confirmation') {
+    return {
+      ...base,
+      to,
+      subject: `Your ${row.year} TAGS membership is confirmed`,
+      text: `Welcome to TAGS!\n\nYour ${membership} membership has been approved.${reference}\n\nUse your Member ID when signing up for events, volunteering or making a contribution. We look forward to seeing you!\n\nhttps://telanganastl.org/${signature}`,
+    }
+  }
+  return {
+    ...base,
+    to,
+    subject: `We received your ${row.year} TAGS membership application`,
+    text: `Thank you for applying to join TAGS!\n\nMembership: ${membership}${reference}\n\nThis email acknowledges your application. TAGS reviews your application and payment reference before sending a separate membership confirmation.\n\nIf you didn’t submit this application, please reply to this email.${signature}`,
+  }
+}
+
+async function send(env, row) {
+  // A short lease keeps the scheduled retry and the original request from sending together.
+  const lease = await query(
+    env.DB,
+    `UPDATE membership_emails
+      SET next_attempt_at=unixepoch()+120, attempts=attempts+1
+      WHERE id=? AND next_attempt_at<=unixepoch() AND created_at>unixepoch()-?
+      RETURNING attempts`,
+    row.id,
+    retryWindow,
+  ).first()
+  if (!lease) return
+  let providerId
+  let retry = false
+  try {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + env.RESEND_API_KEY,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': 'tags-membership/' + row.send_key,
+      },
+      body: JSON.stringify(message(row)),
+      signal: AbortSignal.timeout(5000),
+    })
+    if (response.ok) {
+      const { id } = await response.json()
+      if (typeof id === 'string' && id) providerId = id
+      else retry = true
+    } else {
+      retry = [401, 403, 408, 409, 429].includes(response.status) || response.status >= 500
+      console.warn('Membership email rejected', row.kind, response.status)
+    }
+  } catch {
+    retry = true
+    console.warn('Membership email request failed', row.kind)
+  }
+
+  const delay = retry ? Math.min(3600, 300 * 2 ** (lease.attempts - 1)) : null
+  await query(
+    env.DB,
+    `UPDATE membership_emails SET provider_id=?,
+    accepted_at=CASE WHEN ? IS NOT NULL THEN unixepoch() END, next_attempt_at=unixepoch()+?
+    WHERE id=? AND attempts=?`,
+    providerId ?? null,
+    providerId ?? null,
+    delay,
+    row.id,
+    lease.attempts,
+  ).run()
+}
+
+export async function deliverMembershipEmails(env, membershipId) {
+  if (!env.RESEND_API_KEY) return
+  const db = env.DB
+  // Stop before Resend's 24-hour idempotency window closes, even after an outage.
+  if (!membershipId) {
+    await query(
+      db,
+      `UPDATE membership_emails SET next_attempt_at=NULL
+      WHERE next_attempt_at<=unixepoch() AND created_at<=unixepoch()-?`,
+      retryWindow,
+    ).run()
+  }
+  const { results } = await query(
+    db,
+    `SELECT q.id,q.kind,q.send_key,m.membership_type AS plan,
+    m.membership_year AS year,u.email,c.member_ref
+    FROM membership_emails q JOIN memberships m ON m.id=q.membership_id
+    JOIN users u ON u.id=m.user_id LEFT JOIN member_cards c ON c.user_id=u.id
+    WHERE q.next_attempt_at<=unixepoch() ${membershipId ? 'AND q.membership_id=?' : ''}
+    ORDER BY q.next_attempt_at,q.id LIMIT 5`,
+    ...(membershipId ? [membershipId] : []),
+  ).all()
+  for (const row of results) await send(env, row)
+}

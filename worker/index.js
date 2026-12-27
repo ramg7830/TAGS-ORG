@@ -1,3 +1,4 @@
+import { deliverMembershipEmails } from './membership-email.js'
 import { servePortrait, savePortrait } from './portraits.js'
 import { forget, remember, sessionHash } from './autofill.js'
 import { lookup, reissue } from './members.js'
@@ -47,7 +48,16 @@ async function readBody(request, url, maxBytes = 16384) {
   return body
 }
 
-async function api(request, env, url) {
+function notify(ctx, env, membershipId) {
+  if (!env.RESEND_API_KEY) return
+  ctx.waitUntil(
+    deliverMembershipEmails(env, membershipId).catch(() => {
+      console.error('Could not process queued membership emails')
+    }),
+  )
+}
+
+async function api(request, env, url, ctx) {
   const db = env.DB
   const path = url.pathname
   const method = request.method
@@ -78,7 +88,11 @@ async function api(request, env, url) {
     }
     const publicForm = /^\/api\/(memberships|volunteers|rsvps|pledges)$/.exec(path)
     if (publicForm) {
-      const result = await submit(db, publicForm[1], body, session)
+      const { membershipId, ...result } = (await submit(db, publicForm[1], body, session)) ?? {}
+      if (membershipId && env.RESEND_API_KEY) {
+        notify(ctx, env, membershipId)
+        result.emailQueued = true
+      }
       let autofillCookie
       if (result?.memberId) {
         // An optional convenience must never turn a committed registration into a failure.
@@ -102,6 +116,7 @@ async function api(request, env, url) {
       return json({
         ...(await catalog(db, true)),
         memberships: await membershipList(db),
+        emailConfigured: Boolean(env.RESEND_API_KEY),
         deadline: session.deadline,
       })
     }
@@ -113,7 +128,9 @@ async function api(request, env, url) {
     const member = /^\/api\/admin\/memberships\/(\d+)$/.exec(path)
     const event = /^\/api\/admin\/events\/(\d+)$/.exec(path)
     if (method === 'PATCH' && member) {
-      await review(db, numberOf(member[1]), body.status, session.user_id)
+      const membershipId = numberOf(member[1])
+      await review(db, membershipId, body.status, session.user_id)
+      if (body.status === 'approved') notify(ctx, env, membershipId)
       return json({ ok: true })
     }
     if (route === 'POST /api/admin/events') return json(await saveEvent(db, body), 201)
@@ -137,11 +154,14 @@ async function api(request, env, url) {
 }
 
 export default {
-  async fetch(request, env) {
+  async scheduled(_event, env) {
+    await deliverMembershipEmails(env)
+  },
+  async fetch(request, env, ctx) {
     const url = new URL(request.url)
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request)
     try {
-      return await api(request, env, url)
+      return await api(request, env, url, ctx)
     } catch (e) {
       if (e instanceof Problem) return json({ error: e.message }, e.status)
       console.error('TAGS API request failed', request.method, url.pathname, e.name)

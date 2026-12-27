@@ -1,6 +1,6 @@
 # TAGS database design
 
-[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Annual memberships](migrations/0004_annual_memberships.sql) · [Autofill sessions](migrations/0005_member_autofill_sessions.sql) · [Participation IDs](migrations/0006_participation_member_ids.sql) · [Trustees](migrations/0007_trustees.sql) · [Trustee photos](migrations/0008_trustee_photos.sql) · [Example records and reports](example.sql)
+[Base schema](migrations/0001_schema.sql) · [Community migration](migrations/0002_community.sql) · [Member IDs](migrations/0003_member_autofill.sql) · [Annual memberships](migrations/0004_annual_memberships.sql) · [Autofill sessions](migrations/0005_member_autofill_sessions.sql) · [Participation IDs](migrations/0006_participation_member_ids.sql) · [Trustees](migrations/0007_trustees.sql) · [Trustee photos](migrations/0008_trustee_photos.sql) · [Membership emails](migrations/0009_membership_emails.sql) · [Example records and reports](example.sql)
 
 Use one profile per person and one event per dated celebration. For example, a person can volunteer for two Bathukamma groups, give twice, and RSVP for four people. That adds **one volunteer, four attendees, and the sum of both gifts** to the event report.
 
@@ -117,7 +117,7 @@ Application transaction references are unique across pending and approved applic
 
 Migration 0006 adds a nullable `member_id` referencing `member_cards.member_ref` to `volunteers`, `event_rsvps` and `contribution_pledges`. Each new submission records the short ID from a successful autofill or one unique manual match. Earlier rows are unchanged. Manual matching checks all four primary contact fields, ignoring name case and extra whitespace, email case, phone formatting and an optional US country code. Pending or approved applications and assigned Member roles qualify. Ambiguous and unmatched entries remain guests. Signup rosters show the reference to admins. A manual match does not disclose membership to the submitter, create a session or prove identity.
 
-The public forms match guest records by a normalized combination of first name, last name, phone and email. Unverified submissions cannot update existing entries. Repeating an RSVP, volunteer assignment or membership application keeps the original. Contact changes can create separate records, so administrators should verify applications before approval. A submitted pledge is a commitment only. No card collection, automatic receipts, expenses or export functionality is included.
+The public forms match guest records by a normalized combination of first name, last name, phone and email. Unverified submissions cannot update existing entries. Repeating an RSVP, volunteer assignment or membership application keeps the original. Contact changes can create separate records, so administrators should verify applications before approval. A submitted pledge is a commitment only. No card collection, payment receipts, expenses or export functionality is included.
 
 ## Business rules to confirm
 
@@ -137,6 +137,14 @@ sqlite3 -bail -header -column :memory: ".read database/schema.sql" ".read databa
 ```
 
 The example returns an active membership, two volunteer assignments and one event total with four attendees, one party bringing Bathukamma, one distinct volunteer and 4,000 cents contributed. It also shows registration, a failed login, a phone logout and a laptop session that remains active. The example uses dummy digests and a placeholder password hash.
+
+## Membership emails
+
+Migration 0009 creates `membership_emails`. Triggers queue a member receipt and an internal review alert with every new public registration, plus a single confirmation on admin approval. The unique membership and message-kind pair prevents duplicate jobs. A rejected or rolled-back submission creates no jobs. Existing records are not backfilled.
+
+The Worker starts sending in the background after a successful commit. A five-minute scheduled task checks for pending mail and retries temporary failures with increasing delays up to one hour. A short database lease prevents simultaneous sends. Retries reuse the [Resend idempotency key](https://resend.com/docs/dashboard/emails/idempotency-keys) and stop 23 hours after the job was created. Expired jobs and permanent provider rejections are marked failed. An absent API key pauses processing without extending the retry window.
+
+Messages include the plan, year and short member reference when available. Private autofill codes, family details, transaction references, addresses and comments stay out of email. The queue stores delivery metadata and a link to the application. Recipients come from the saved member contact and the TAGS organization settings. The dashboard exposes only configuration and message states to administrators. Provider acceptance does not establish inbox delivery. See [setup instructions](../README.md#membership-email-setup).
 
 ## Trustee photos
 

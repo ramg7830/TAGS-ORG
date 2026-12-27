@@ -206,7 +206,7 @@ export async function apply(db, body, person, key, contactQueries, today, commen
         db,
         `INSERT INTO memberships(user_id,membership_type,membership_year,comments,submitted_at,
           payment_transaction_id,address_id,linked_member,applicant_age,applicant_gender,amount_due_cents)
-          VALUES (${person},?,?,?,unixepoch(),?,${addressId},?,?,?,?)`,
+          VALUES (${person},?,?,?,unixepoch(),?,${addressId},?,?,?,?) RETURNING id`,
         key,
         body.plan,
         year,
@@ -241,7 +241,8 @@ export async function apply(db, body, person, key, contactQueries, today, commen
       ),
     ])
     const issued = results.at(-1).results[0]
-    const receipt = { year, people: 1 + family.length }
+    const membershipId = results[contactQueries.length + (address ? 1 : 0)].results[0].id
+    const receipt = { membershipId, year, people: 1 + family.length }
     if (issued) receipt.memberId = issued.member_ref + '.' + secret
     return receipt
   } catch (e) {

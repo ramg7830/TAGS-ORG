@@ -195,6 +195,11 @@ export async function membershipList(db) {
       (SELECT json_group_array(json_object('firstName',f.first_name,'lastName',f.last_name,
         'age',f.age,'gender',f.gender) ORDER BY f.position)
         FROM membership_family_members f WHERE f.membership_id=m.id) AS familyMembers,
+      (SELECT json_group_object(q.kind, CASE
+        WHEN q.accepted_at IS NOT NULL THEN 'accepted'
+        WHEN q.next_attempt_at IS NULL THEN 'failed'
+        WHEN q.attempts>0 THEN 'processing' ELSE 'queued' END)
+        FROM membership_emails q WHERE q.membership_id=m.id) AS emails,
       m.status, m.comments, u.first_name AS firstName,u.last_name AS lastName,u.email,u.phone,
       c.member_ref AS memberRef, m.payment_transaction_id AS transactionId,
       a.street1,a.street2,a.city,a.county,a.state,a.zip,a.country
@@ -204,7 +209,11 @@ export async function membershipList(db) {
     ORDER BY m.status='pending' DESC, m.id DESC LIMIT 200`,
     ).all()
   ).results
-  return rows.map((row) => ({ ...row, familyMembers: JSON.parse(row.familyMembers) }))
+  return rows.map((row) => ({
+    ...row,
+    emails: JSON.parse(row.emails),
+    familyMembers: JSON.parse(row.familyMembers),
+  }))
 }
 
 export async function review(db, id, status, adminId) {

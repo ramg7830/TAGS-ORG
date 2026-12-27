@@ -38,10 +38,21 @@ Members can skip **GET** and enter their first name, last name, email and phone 
 
 An administrator can replace a lost code from **Members → Approved → Replace autofill code** after verifying the person. Share the replacement privately. The previous full code immediately stops working. The short ID stays the same.
 
+## Membership email setup
+
+New applications queue a receipt for the applicant and a review alert for `tags.stl@gmail.com`. Approving a pending application queues a confirmation for the member. Declines do not generate a confirmation. Payment verification stays separate.
+
+1. Add `telanganastl.org` in [Resend Domains](https://resend.com/domains). Publish the sending records Resend supplies in Cloudflare DNS and wait for verification. Keep existing inbound mail routing intact. The sender is `TAGS Membership <membership@telanganastl.org>`. Replies go to the TAGS Gmail inbox.
+2. Create a [Resend API key](https://resend.com/api-keys) with sending access limited to that domain. Save it as the `RESEND_API_KEY` repository secret in [GitHub Actions](https://github.com/ramg7830/TAGS-ORG/settings/secrets/actions). Keep keys out of source files and the frontend.
+3. Apply migration 0009 using `npm run db:remote` before publishing. The deployment from `main` installs the key as a Worker secret. If you add or rotate it after release, rerun the deployment. Without a key, the dashboard shows a warning and the Worker leaves mail queued.
+4. Open **Admin → Members** and refresh to check each email. “Accepted by email provider” means the provider accepted the request. Use [Resend logs](https://resend.com/emails) to check delivery or bounces. Check failed notifications manually.
+
+Keep the key unset in local development. `npm test` simulates delivery without contacting Resend. The [database guide](database/README.md) describes retries and expiration. Check [Resend limits](https://resend.com/pricing) before a large registration drive. Each approved registration uses three emails.
+
 ## Before publication
 
 - **Team.** Confirm the names of the 13 founding trustees, the six Executive Committee roles and permission to publish headshots.
-- **Membership.** Forms save registrations, RSVPs, volunteer selections and pledges. Follow-up is manual. No payment processor or email delivery service is connected.
+- **Membership.** Forms save registrations, RSVPs, volunteer selections and pledges. Configure membership emails above. Payment verification and follow-up for other forms are manual.
 - **Events.** No upcoming date was confirmed during review. Keep the list empty until TAGS approves an announcement. A festival’s usual season or statehood anniversary is not a local event booking.
 - **Contact and public links.** The [existing site](https://tagsstl.org/) listed `tags.stl@gmail.com` in both its contact area and footer. Confirm that someone still monitors the inbox. The social destinations on the existing site also appeared on the [Telugu Association of Saint Louis website](https://stltelugu.org/). Add profiles only after confirming they belong to TAGS.
 - **Images.** Verify permission to use the crest and the two supplied community photos, including any needed participant consent. Check the third-party credits and usage terms below. Review Telugu spelling and caption context with a TAGS representative.

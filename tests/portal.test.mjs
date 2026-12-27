@@ -61,6 +61,9 @@ function setup() {
     INSERT INTO user_roles SELECT 1,id FROM roles WHERE name='Admin';`)
   let cookie = ''
   let autofillCookie = ''
+  const background = []
+  const ctx = { waitUntil: (promise) => background.push(promise) }
+  const flush = () => Promise.all(background.splice(0))
   async function call(path, method = 'GET', body, expected = 200, headers = {}) {
     const r = await worker.fetch(
       new Request(origin + '/api/' + path, {
@@ -75,6 +78,7 @@ function setup() {
         body: JSON.stringify(body),
       }),
       env,
+      ctx,
     )
     const data = await r.json()
     assert.equal(r.status, expected, method + ' ' + path + ' ' + JSON.stringify(data))
@@ -91,7 +95,7 @@ function setup() {
     return data
   }
   const login = (expected = 200) => call('login', 'POST', { email: person.email, key }, expected)
-  return { db, env, call, login, browser: () => ({ Cookie: autofillCookie }) }
+  return { db, env, call, login, flush, browser: () => ({ Cookie: autofillCookie }) }
 }
 
 test('admin access requires a valid session and current role, and rejects cross-site writes', async () => {
@@ -309,6 +313,139 @@ const address = {
   zip: '01234',
   country: 'US',
 }
+
+function captureEmail(t, env, respond = () => Response.json({ id: crypto.randomUUID() })) {
+  const messages = []
+  env.RESEND_API_KEY = 'test-only'
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    messages.push({ url, ...init, body: JSON.parse(init.body) })
+    return respond(messages.length)
+  })
+  return messages
+}
+
+test('registration sends separate member and TAGS emails and only approval sends confirmation', async (t) => {
+  const { call, login, env, flush, db } = setup()
+  const messages = captureEmail(t, env)
+  const body = {
+    ...registration,
+    address,
+    comments: 'private comment',
+    familyMembers: [{ firstName: 'Minor', lastName: 'Example', age: 8, gender: 'Female' }],
+  }
+  const result = await call('memberships', 'POST', body, 202)
+  await flush()
+  assert.equal(result.membershipId, undefined)
+  assert.equal(result.emailQueued, true)
+  const [ref, secret] = result.memberId.split('.')
+  const contact = 'tags.stl@gmail.com'
+  assert.deepEqual(
+    messages.map((m) => m.body.to),
+    [[person.email], [contact]],
+  )
+  assert.match(messages[0].body.subject, /received/)
+  assert.match(messages[1].body.text, /https:\/\/telanganastl\.org\/#admin/)
+  await call('memberships', 'POST', body, 409)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' }, 401)
+  await login()
+  await call('admin/memberships/1', 'PATCH', { status: 'approved', email: 'unrelated@example.org' })
+  await flush()
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' }, 409)
+  await worker.scheduled({}, env)
+  assert.equal(messages.length, 3)
+  assert.deepEqual(messages[2].body.to, [person.email])
+  assert.match(messages[2].body.subject, /confirmed/)
+  assert.equal(new Set(messages.map((m) => m.headers['Idempotency-Key'])).size, 3)
+  for (const { url, method, headers, body } of messages) {
+    assert.equal(url, 'https://api.resend.com/emails')
+    assert.equal(method, 'POST')
+    assert.equal(headers.Authorization, 'Bearer test-only')
+    assert.equal(body.reply_to, contact)
+    assert.match(body.from, /membership@telanganastl.org/)
+    assert(body.text.includes(ref))
+    assert(body.text.includes(year + ' Family Annual'))
+    for (const value of [
+      secret,
+      registration.transactionId,
+      'private comment',
+      address.street1,
+      'Minor',
+      registration.phone,
+    ]) {
+      assert(!JSON.stringify(body).includes(value))
+    }
+  }
+  const data = await call('admin/dashboard')
+  assert.equal(data.emailConfigured, true)
+  assert.deepEqual(data.memberships[0].emails, {
+    receipt: 'accepted',
+    review: 'accepted',
+    confirmation: 'accepted',
+  })
+  assert.equal(
+    db.prepare('SELECT count(*) n FROM membership_emails WHERE accepted_at IS NOT NULL').get().n,
+    3,
+  )
+})
+
+test('unconfigured delivery queues safely, declines and failed applications never send confirmation', async (t) => {
+  const { db, env, call, login, flush } = setup()
+  await call('memberships', 'POST', { ...registration, email: 'a,b@example.org' }, 400)
+  await call('memberships', 'POST', registration, 202)
+  await login()
+  await call('admin/memberships/1', 'PATCH', { status: 'cancelled' })
+  await flush()
+  assert.equal((await call('admin/dashboard')).emailConfigured, false)
+  assert.equal(db.prepare('SELECT count(*) n FROM membership_emails WHERE attempts=0').get().n, 2)
+  const messages = captureEmail(t, env)
+  await worker.scheduled({}, env)
+  assert.equal(messages.length, 2)
+  assert(!messages.some((m) => m.body.subject.includes('confirmed')))
+})
+
+test('retries use the original send key and never repeat an accepted email', async (t) => {
+  const { db, env, call, flush } = setup()
+  const messages = captureEmail(t, env, (n) => {
+    if (n === 1) throw Error('timeout')
+    if (n === 3) return new Response(null, { status: 429 })
+    return Response.json({ id: 'provider-id' })
+  })
+  await call('memberships', 'POST', registration, 202)
+  await flush()
+  await worker.scheduled({}, env)
+  assert.equal(messages.length, 2)
+  const retry = async () => {
+    db.exec('UPDATE membership_emails SET next_attempt_at=0 WHERE next_attempt_at IS NOT NULL')
+    await Promise.all([worker.scheduled({}, env), worker.scheduled({}, env)])
+  }
+  await retry()
+  await retry()
+  await retry()
+  assert.equal(messages.length, 4)
+  for (const resend of messages.slice(2)) {
+    assert.equal(resend.headers['Idempotency-Key'], messages[0].headers['Idempotency-Key'])
+    assert.deepEqual(resend.body, messages[0].body)
+  }
+  assert.equal(
+    db.prepare('SELECT count(*) n FROM membership_emails WHERE provider_id IS NOT NULL').get().n,
+    2,
+  )
+})
+
+test('expired and permanently rejected messages are marked failed without repeated requests', async (t) => {
+  const { db, env, call, login } = setup()
+  await call('memberships', 'POST', registration, 202)
+  db.exec("UPDATE membership_emails SET created_at=unixepoch()-86400 WHERE kind='receipt'")
+  const messages = captureEmail(t, env, () => new Response(null, { status: 422 }))
+  await worker.scheduled({}, env)
+  await worker.scheduled({}, env)
+  assert.equal(messages.length, 1)
+  await login()
+  assert.deepEqual((await call('admin/dashboard')).memberships[0].emails, {
+    receipt: 'failed',
+    review: 'failed',
+  })
+})
 
 test('registration requires a reference, accepts no address, and rolls back duplicate submissions', async () => {
   const { db, call } = setup()
