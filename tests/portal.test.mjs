@@ -137,7 +137,12 @@ test('a public application cannot claim an existing account or grant itself acce
   assert.equal(memberships.length, 1)
   assert.equal(memberships[0].status, 'pending')
   await call('admin/memberships/1', 'PATCH', { status: 'approved' })
-  await call('admin/memberships/1', 'PATCH', { status: 'cancelled' }, 409)
+  await call(
+    'admin/memberships/1',
+    'PATCH',
+    { status: 'cancelled', declineReason: 'Could not verify payment.' },
+    409,
+  )
   const row = db.prepare('SELECT * FROM membership_summary').get()
   assert.equal(row.status, 'approved')
   assert.equal(row.paid, 0)
@@ -154,7 +159,10 @@ test('a public application cannot claim an existing account or grant itself acce
     { ...body, email: 'two@example.org', plan: 'single_annual', transactionId: 'receipt-2' },
     202,
   )
-  await call('admin/memberships/2', 'PATCH', { status: 'cancelled' })
+  await call('admin/memberships/2', 'PATCH', {
+    status: 'cancelled',
+    declineReason: 'Could not verify payment.',
+  })
   assert.equal(db.prepare('SELECT count(*) n FROM user_accounts').get().n, 1)
 })
 
@@ -439,6 +447,13 @@ test('upgrading the email queue preserves previous jobs without retroactive appr
   assert.equal(original.length, 3)
   db.exec(readFileSync('database/migrations/' + migration, 'utf8'))
   assert.deepEqual(jobs(), original)
+  db.exec(`INSERT INTO memberships(user_id,membership_type,membership_year,submitted_at,applicant_age,applicant_gender,payment_transaction_id)
+    VALUES(1,'single_annual',2027,unixepoch(),35,'Female','test-002');
+    UPDATE memberships SET status='cancelled',reviewed_by=1,reviewed_at=unixepoch() WHERE id=2;`)
+  const beforeDeclines = db.prepare('SELECT * FROM membership_emails ORDER BY id').all()
+  db.exec(readFileSync('database/migrations/0011_decline_notifications.sql', 'utf8'))
+  assert.deepEqual(db.prepare('SELECT * FROM membership_emails ORDER BY id').all(), beforeDeclines)
+  assert.equal(db.prepare('SELECT decline_reason FROM memberships WHERE id=2').get().decline_reason, null)
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
 })
 
@@ -469,18 +484,109 @@ test('only admins can send due mail after enabling email, once for the selected 
   assert.equal(memberships.find((m) => m.id === 2).emails.receipt, 'queued')
 })
 
+test('declines require a member-facing reason and notify only the member and TAGS once', async (t) => {
+  const { db, env, call, login, flush } = setup()
+  const messages = captureEmail(t, env)
+  const email = 'applicant@example.org'
+  const { memberId } = await call(
+    'memberships',
+    'POST',
+    { ...registration, email, comments: 'private note' },
+    202,
+  )
+  await flush()
+  const path = 'admin/memberships/1'
+  const reason = 'We could not match the payment.\nPlease check your Zelle reference.'
+  const decision = {
+    status: 'cancelled',
+    declineReason: '  ' + reason + '  ',
+    reviewed_by: 2,
+    email: 'spoof@example.org',
+  }
+  await call(path, 'PATCH', decision, 401)
+  await login()
+  for (const declineReason of [undefined, null, {}, '', ' \t\n ', 'x'.repeat(501), '\u200B']) {
+    await call(path, 'PATCH', { status: 'cancelled', declineReason }, 400)
+  }
+  assert.equal(db.prepare('SELECT status FROM memberships').get().status, 'pending')
+  assert.equal(db.prepare('SELECT count(*) n FROM membership_emails').get().n, 2)
+  await call(path, 'PATCH', decision)
+  await flush()
+  await call(path, 'PATCH', decision, 409)
+  await call(path, 'PATCH', { status: 'approved' }, 409)
+  await worker.scheduled({}, env)
+  assert.equal(messages.length, 4)
+  const [member, alert] = messages.slice(2).map((m) => m.body)
+  assert.deepEqual(member.to, [email])
+  assert.deepEqual(alert.to, ['tags.stl@gmail.com'])
+  assert.equal(member.reply_to, 'tags.stl@gmail.com')
+  assert.match(member.text, /tags\.stl@gmail\.com/)
+  assert.doesNotMatch(member.text, /System Admin|anu@example\.org/)
+  assert.match(alert.text, /Declined by System Admin.*anu@example\.org/)
+  assert.match(alert.text, /Declined on .*C[DS]T/)
+  assert.match(alert.text, /Anu Rao/)
+  assert(alert.text.includes(memberId.split('.')[0]))
+  for (const mail of [member, alert]) {
+    assert.match(mail.subject, /declined/i)
+    assert(mail.text.includes(reason))
+    assert(mail.text.includes(year + ' Family Annual'))
+    for (const value of [
+      'spoof@example.org',
+      'private note',
+      memberId.split('.')[1],
+      registration.transactionId,
+    ])
+      assert(!mail.text.includes(value))
+  }
+  const [row] = (await call('admin/dashboard')).memberships
+  assert.equal(row.declineReason, reason)
+  assert.equal(row.status, 'cancelled')
+  assert.deepEqual(row.emails, {
+    receipt: 'accepted',
+    review: 'accepted',
+    decline: 'accepted',
+    decline_alert: 'accepted',
+  })
+})
+
+test('a failed TAGS decline alert retries independently with the original reviewer', async (t) => {
+  const { db, env, call, login, flush } = setup()
+  const messages = captureEmail(t, env, (n) =>
+    n === 4 ? new Response(null, { status: 503 }) : Response.json({ id: 'ok' }),
+  )
+  await call('memberships', 'POST', registration, 202)
+  await flush()
+  await login()
+  await call('admin/memberships/1', 'PATCH', {
+    status: 'cancelled',
+    declineReason: 'Payment could not be verified.',
+  })
+  await flush()
+  db.exec(
+    "UPDATE users SET first_name='Changed' WHERE id=1; UPDATE membership_emails SET next_attempt_at=0 WHERE next_attempt_at IS NOT NULL",
+  )
+  await worker.scheduled({}, env)
+  assert.equal(messages.length, 5)
+  assert.deepEqual(messages[4].body.to, ['tags.stl@gmail.com'])
+  assert.equal(messages[3].headers['Idempotency-Key'], messages[4].headers['Idempotency-Key'])
+  assert.deepEqual(messages[3].body, messages[4].body)
+})
+
 test('unconfigured delivery queues safely, declines and failed applications never send confirmation', async (t) => {
   const { db, env, call, login, flush } = setup()
   await call('memberships', 'POST', { ...registration, email: 'a,b@example.org' }, 400)
   await call('memberships', 'POST', registration, 202)
   await login()
-  await call('admin/memberships/1', 'PATCH', { status: 'cancelled' })
+  await call('admin/memberships/1', 'PATCH', {
+    status: 'cancelled',
+    declineReason: 'Could not verify payment.',
+  })
   await flush()
   assert.equal((await call('admin/dashboard')).emailConfigured, false)
-  assert.equal(db.prepare('SELECT count(*) n FROM membership_emails WHERE attempts=0').get().n, 2)
+  assert.equal(db.prepare('SELECT count(*) n FROM membership_emails WHERE attempts=0').get().n, 4)
   const messages = captureEmail(t, env)
   await worker.scheduled({}, env)
-  assert.equal(messages.length, 2)
+  assert.equal(messages.length, 4)
   assert(!messages.some((m) => m.body.subject.includes('confirmed')))
 })
 
@@ -639,7 +745,10 @@ test('short IDs require a matching email or phone on lookup and submission and n
   )
   assert.deepEqual(await call('member-lookup', 'POST', { memberId: full, kind: 'volunteers' }), profile)
   await login()
-  await call('admin/memberships/1', 'PATCH', { status: 'cancelled' })
+  await call('admin/memberships/1', 'PATCH', {
+    status: 'cancelled',
+    declineReason: 'Could not verify payment.',
+  })
   await call('member-lookup', 'POST', { ...short, kind: 'volunteers' }, 404)
 })
 
@@ -777,7 +886,10 @@ test('manual attribution requires all four fields, accepts legacy members and sk
   assert.equal(ambiguous.member_id, null)
   assert(![2, legacy.user_id].includes(ambiguous.user_id))
   await login()
-  await call('admin/memberships/1', 'PATCH', { status: 'cancelled' })
+  await call('admin/memberships/1', 'PATCH', {
+    status: 'cancelled',
+    declineReason: 'Could not verify payment.',
+  })
   const matched = await pledge({})
   assert.equal(matched.user_id, legacy.user_id)
   assert.equal(matched.member_id, legacy.member_ref)
@@ -836,7 +948,10 @@ test('manual contact matches cannot leak a new address or revive a declined look
   const { call, login, db } = setup()
   const { memberId } = await call('memberships', 'POST', registration, 202)
   await login()
-  await call('admin/memberships/1', 'PATCH', { status: 'cancelled' })
+  await call('admin/memberships/1', 'PATCH', {
+    status: 'cancelled',
+    declineReason: 'Could not verify payment.',
+  })
   await call('member-lookup', 'POST', { memberId }, 404)
   const next = await call('memberships', 'POST', { ...registration, address }, 202)
   assert.deepEqual(next, { ok: true, year, people: 1 })

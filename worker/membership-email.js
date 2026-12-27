@@ -20,8 +20,10 @@ function message(row) {
       text: `A new ${membership} application was submitted.${reference}\n\nSign in and open Members to review the application and verify the Zelle payment.\nhttps://telanganastl.org/#admin`,
     }
   }
-  if (row.kind === 'approval') {
-    const approved = new Intl.DateTimeFormat('en-US', {
+  if (row.kind === 'approval' || row.kind === 'decline_alert') {
+    const declined = row.kind === 'decline_alert'
+    const decision = declined ? 'Declined' : 'Approved'
+    const reviewed = new Intl.DateTimeFormat('en-US', {
       timeZone: 'America/Chicago',
       dateStyle: 'medium',
       timeStyle: 'long',
@@ -30,17 +32,31 @@ function message(row) {
     return {
       ...base,
       to: [contact],
-      subject: `TAGS membership approved for ${row.year}${row.member_ref ? ' · ' + row.member_ref : ''}`,
+      subject: `TAGS membership ${decision.toLowerCase()} for ${row.year}${row.member_ref ? ' · ' + row.member_ref : ''}`,
       text: [
-        `Approved by ${row.approver_name} (${row.approver_email})`,
-        `Approved on ${approved}`,
+        `${decision} by ${row.reviewer_name} (${row.reviewer_email})`,
+        `${decision} on ${reviewed}`,
         '',
         `Member: ${name}${reference}`,
         `Membership: ${membership}`,
+        ...(declined ? ['', 'Reason shared with the applicant', row.decline_reason] : []),
       ].join('\n'),
     }
   }
   const to = [emailOf(row.email)]
+  if (row.kind === 'decline') {
+    return {
+      ...base,
+      to,
+      subject: `Your ${row.year} TAGS membership application was declined`,
+      text: [
+        `Thank you for applying for a ${membership} membership. We’re sorry that we had to decline your application.`,
+        row.decline_reason,
+        `If you have questions or would like us to review your application again, reply to this email or contact ${contact}.`,
+        organization.name,
+      ].join('\n\n'),
+    }
+  }
   if (row.kind === 'confirmation') {
     return {
       ...base,
@@ -123,7 +139,8 @@ export async function deliverMembershipEmails(env, membershipId) {
   }
   const { results } = await query(
     db,
-    `SELECT q.id,q.kind,q.send_key,q.created_at,q.approver_name,q.approver_email,
+    `SELECT q.id,q.kind,q.send_key,q.created_at,q.approver_name AS reviewer_name,
+    q.approver_email AS reviewer_email,m.decline_reason,
     u.first_name || ' ' || u.last_name AS member_name,m.membership_type AS plan,
     m.membership_year AS year,u.email,c.member_ref
     FROM membership_emails q JOIN memberships m ON m.id=q.membership_id

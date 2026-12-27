@@ -245,6 +245,27 @@
   padding: 21px 0;
   border-top: 1px solid var(--line);
 }
+.decline-form {
+  flex: 1 0 100%;
+  margin-top: 4px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--cream);
+  gap: 10px;
+}
+.decline-form .button {
+  padding: 10px 14px;
+  font-size: 0.92rem;
+}
+.admin-panel:not([aria-busy='true']) .decline-form .button:disabled {
+  cursor: default;
+}
+.decline-note {
+  margin-top: 10px;
+  padding-left: 12px;
+  border-left: 3px solid var(--wine);
+}
 .record:first-of-type {
   margin-top: 22px;
 }

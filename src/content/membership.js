@@ -13,3 +13,14 @@ export function formatDues(cents) {
 export const genders = ['Female', 'Male', 'Non-binary', 'Other', 'Prefer not to say']
 export const maxAge = 125
 export const householdLimit = 4
+
+export const declineReasonLimit = 500
+
+export function validDeclineReason(value) {
+  return (
+    typeof value === 'string' &&
+    value.length <= declineReasonLimit &&
+    /[^\s\p{Cc}\p{Cf}]/u.test(value) &&
+    !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value)
+  )
+}

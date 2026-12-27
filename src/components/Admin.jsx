@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { Brand } from './Header'
 import { api, clockTime } from '../api'
-import { formatDues, plans } from '../content/membership'
+import { declineReasonLimit, formatDues, plans, validDeclineReason } from '../content/membership'
 import { adminEventsByYear, eventDateLabel, stLouisDate } from '../content/events'
 import Trustees from './Trustees'
 
@@ -61,17 +61,78 @@ const emailLabels = {
   review: 'TAGS alert',
   confirmation: 'Confirmation',
   approval: 'TAGS approval alert',
+  decline: 'Member decline notice',
+  decline_alert: 'TAGS decline alert',
+}
+
+function DeclineForm({ member, busy, save, cancel }) {
+  const [reason, setReason] = useState('')
+  function submit(event) {
+    event.preventDefault()
+    if (busy || !validDeclineReason(reason)) return
+    save(
+      'memberships/' + member.id,
+      'PATCH',
+      { status: 'cancelled', declineReason: reason.trim() },
+      'Application declined. Both email notices were queued.',
+      cancel,
+    )
+  }
+  return (
+    <form
+      className="tags-form decline-form"
+      onSubmit={submit}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !busy) cancel()
+      }}
+    >
+      <label className="wide">
+        Decline reason (required)
+        <textarea
+          autoFocus
+          required
+          name="declineReason"
+          aria-describedby="decline-help"
+          rows={3}
+          maxLength={declineReasonLimit}
+          value={reason}
+          disabled={busy}
+          onChange={(event) => setReason(event.target.value)}
+        />
+      </label>
+      <p className="wide" id="decline-help">
+        {member.firstName} {member.lastName} and TAGS will receive this reason by email. Leave out private
+        notes and payment details.
+      </p>
+      <div className="wide record-actions">
+        <button type="button" className="button secondary" disabled={busy} onClick={cancel}>
+          Cancel
+        </button>
+        <button className="button remove-confirm" disabled={busy || !validDeclineReason(reason)}>
+          Confirm decline
+        </button>
+      </div>
+    </form>
+  )
 }
 
 function Applications({ items, save, busy, emailConfigured }) {
   const [status, setStatus] = useState('pending')
+  const [declining, setDeclining] = useState(null)
   const [replacement, setReplacement] = useState(null)
   const filtered = items.filter((item) => item.status === status)
   return (
     <>
       <div className="panel-head">
         <h2>Membership applications</h2>
-        <select aria-label="Filter applications" value={status} onChange={(e) => setStatus(e.target.value)}>
+        <select
+          aria-label="Filter applications"
+          value={status}
+          onChange={(e) => {
+            setDeclining(null)
+            setStatus(e.target.value)
+          }}
+        >
           <option value="pending">Pending review</option>
           <option value="approved">Approved</option>
           <option value="cancelled">Declined</option>
@@ -163,6 +224,13 @@ function Applications({ items, save, busy, emailConfigured }) {
               </p>
             )}
             {m.comments && <p>{m.comments}</p>}
+            {m.declineReason && (
+              <p className="decline-note">
+                <b>Decline reason</b>
+                {' · '}
+                {m.declineReason}
+              </p>
+            )}
           </div>
           {status === 'approved' && (
             <button
@@ -183,16 +251,12 @@ function Applications({ items, save, busy, emailConfigured }) {
               Replace autofill code
             </button>
           )}
-          {status === 'pending' && (
+          {status === 'pending' && declining === m.id && (
+            <DeclineForm member={m} busy={busy} save={save} cancel={() => setDeclining(null)} />
+          )}
+          {status === 'pending' && declining !== m.id && (
             <div className="record-actions">
-              <button
-                className="button secondary"
-                disabled={busy}
-                onClick={() => {
-                  if (confirm('Decline this application?'))
-                    save('memberships/' + m.id, 'PATCH', { status: 'cancelled' }, 'Application declined.')
-                }}
-              >
+              <button className="button secondary" disabled={busy} onClick={() => setDeclining(m.id)}>
                 Decline
               </button>
               <button

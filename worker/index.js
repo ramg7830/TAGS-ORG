@@ -135,8 +135,8 @@ async function api(request, env, url, ctx) {
     const event = /^\/api\/admin\/events\/(\d+)$/.exec(path)
     if (method === 'PATCH' && member) {
       const membershipId = numberOf(member[1])
-      await review(db, membershipId, body.status, session.user_id)
-      if (body.status === 'approved') notify(ctx, env, membershipId)
+      await review(db, membershipId, body, session.user_id)
+      notify(ctx, env, membershipId)
       return json({ ok: true })
     }
     if (route === 'POST /api/admin/events') return json(await saveEvent(db, body), 201)
