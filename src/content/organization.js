@@ -43,7 +43,7 @@ export function initials(name) {
 // Only approved rates and benefits belong in these fields.
 export const membership = {
   title: 'Membership',
-  description: 'Choose Single Annual for yourself or Family Annual for up to four people, including you. Pay by Zelle and enter your transaction ID when you register.',
+  description: 'Choose Single Annual for yourself or Family Annual for up to four people, including you. Pay by Zelle or in cash at a TAGS event.',
   rate: Object.entries(plans).map(([key, name]) => `${name} · ${formatDues(duesCents[key])}`).join('   /   '),
   benefits: [],
   subject: 'TAGS membership inquiry',

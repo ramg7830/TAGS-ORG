@@ -1,47 +1,64 @@
 import { useState, useEffect, useRef } from 'react'
-import { ArrowRight, Check, CalendarDays } from 'lucide-react'
-import { Address, addressFields, ForgetAutofill, MemberLookup, MemberReceipt } from './MemberId'
-import { Dialog } from './Dialogs'
+import { ArrowLeft, ArrowRight, Check, CalendarDays } from 'lucide-react'
+import { Address, addressFields, ForgetAutofill, MemberLookup } from './MemberId'
+import { Brand } from './Header'
+import { forms } from '../content/forms'
 import { api, pledgeRequestId } from '../api'
-import { duesCents, formatDues, plans, zelleRecipient } from '../content/membership'
-import { AgeGender, collectFamily, FamilyMembers, MembershipPlan } from './Membership'
+import { AgeGender, collectFamily, FamilyMembers, MembershipPayment, MembershipPlan } from './Membership'
 import { eventDateLabel, upcomingEvents } from '../content/events'
 
-const forms = {
+const messages = {
   memberships: [
-    'Join TAGS',
     'Submit application',
-    'Application received',
-    'A TAGS administrator will review your application and verify your payment reference.',
+    'Thank you for applying!',
+    'We’ll review your application and email you once your membership is approved.',
   ],
   rsvps: [
-    'Event RSVP',
     'Send RSVP',
     'Thank you for your RSVP',
     'We look forward to seeing you. Please contact TAGS if your plans change.',
   ],
   volunteers: [
-    'Volunteer with TAGS',
     'Sign up to volunteer',
     'Thank you for volunteering',
     'The organizing team can now contact you about your group.',
   ],
   pledges: [
-    'Make a contribution',
     'Submit pledge',
     'Pledge received',
     'Thank you for supporting TAGS. We’ll follow up about payment. No money has been collected.',
   ],
 }
 
-export default function Registration({ kind, selected, events, onDismiss, email }) {
+function FormPage({ organization, children }) {
+  return (
+    <div className="form-page">
+      <header className="masthead">
+        <div className="header-content">
+          <Brand organization={organization} />
+          <a className="form-home" href="/">
+            <ArrowLeft size={18} aria-hidden="true" /> Home
+          </a>
+        </div>
+      </header>
+      <main className="registration">{children}</main>
+    </div>
+  )
+}
+
+export default function Registration({ kind, selected, events, organization, loading, offline }) {
   const receipt = useRef(null)
-  const [title, cta, success, message] = forms[kind]
-  const [eventId, setEventId] = useState(selected || '')
+  const { email } = organization
+  const { title } = forms[kind]
+  const [cta, success, message] = messages[kind]
+  useEffect(() => {
+    document.title = title + ' | TAGS St. Louis'
+  }, [title])
+  const [eventId, setEventId] = useState(kind === 'memberships' ? '' : selected || '')
   const requestId = useRef(null)
   const [plan, setPlan] = useState('family_annual')
   const [busy, setBusy] = useState(false)
-  const [done, setDone] = useState(null)
+  const [done, setDone] = useState(false)
   const [looking, setLooking] = useState(false)
   const [profile, setProfile] = useState(null)
   const [error, setError] = useState('')
@@ -56,12 +73,13 @@ export default function Registration({ kind, selected, events, onDismiss, email 
   const member = kind === 'memberships'
   const pledge = kind === 'pledges'
   const choices = upcomingEvents(events).filter((e) => !volunteer || e.groups?.length)
-  const current = choices.find((e) => e.id === Number(eventId))
+  const current = choices.find((e) => String(e.id) === String(eventId))
+  const missingEvent = !!eventId && !current
   const available = member || pledge || choices.length > 0
 
   async function submit(e) {
     e.preventDefault()
-    if (busy || looking) return
+    if (busy || looking || missingEvent) return
     const data = Object.fromEntries(new FormData(e.currentTarget))
     if (data.memberId?.trim() && !profile) {
       setError('Select GET to fill in your details, or clear the lookup and enter them manually.')
@@ -81,8 +99,8 @@ export default function Registration({ kind, selected, events, onDismiss, email 
         requestId.current ??= pledgeRequestId()
         data.requestId = requestId.current
       }
-      const receiptData = await api(kind, 'POST', { ...data, bringing: data.bringing === 'on' })
-      setDone(receiptData)
+      await api(kind, 'POST', { ...data, bringing: data.bringing === 'on' })
+      setDone(true)
     } catch (err) {
       if (profile && err.status === 404) {
         setProfile(null)
@@ -93,38 +111,26 @@ export default function Registration({ kind, selected, events, onDismiss, email 
     }
   }
   return (
-    <Dialog title={title} className="registration" onDismiss={onDismiss}>
+    <FormPage organization={organization}>
       {done ? (
         <div className="receipt" role="status">
           <Check size={48} aria-hidden="true" />
-          <h2>{success}</h2>
-          {member && (
-            <p>
-              {done.year} · {done.people} {done.people === 1 ? 'person' : 'people'}
-            </p>
-          )}
+          <h1>{success}</h1>
           <p>{message}</p>
-          {member && !done.emailQueued && (
-            <p className="problem">
-              Email delivery is paused. Your application is saved. You don’t need to submit it again.
-            </p>
-          )}
-          {done.emailQueued && (
-            <p>
-              We’ll email you an application receipt and send a confirmation once your membership is approved.
-            </p>
-          )}
-          {done.memberId && <MemberReceipt memberId={done.memberId.split('.')[0]} />}
           {!member && profile && <ForgetAutofill />}
-          <button ref={receipt} className="button button-green" onClick={onDismiss}>
+          <a ref={receipt} className="button button-green" href="/">
             Done
-          </button>
+          </a>
         </div>
       ) : (
         <>
           <div className="form-kicker">TAGS · Greater St. Louis</div>
-          <h2>{title}</h2>
-          {!available ? (
+          <h1>{title}</h1>
+          {!member && loading ? (
+            <p role="status">Loading events…</p>
+          ) : !member && offline && (!pledge || eventId) ? (
+            <p role="alert">We couldn’t load events. Refresh the page or contact {email}.</p>
+          ) : !available ? (
             <div className="empty-form">
               <CalendarDays aria-hidden="true" />
               <p>
@@ -159,6 +165,7 @@ export default function Registration({ kind, selected, events, onDismiss, email 
                     onChange={(e) => setEventId(e.target.value)}
                     required={!pledge}
                   >
+                    {missingEvent && <option value={eventId} disabled>Choose another option</option>}
                     <option value="">{pledge ? 'TAGS general fund' : 'Choose an event'}</option>
                     {choices.map((ev) => (
                       <option value={ev.id} key={ev.id}>
@@ -167,6 +174,11 @@ export default function Registration({ kind, selected, events, onDismiss, email 
                     ))}
                   </select>
                 </label>
+              )}
+              {missingEvent && (
+                <p className="wide problem" role="alert">
+                  The linked event is unavailable. Choose another option to continue.
+                </p>
               )}
               {current && (
                 <p className="wide event-choice">
@@ -274,34 +286,7 @@ export default function Registration({ kind, selected, events, onDismiss, email 
               {member && (
                 <>
                   <FamilyMembers enabled={plan === 'family_annual'} />
-                  <p
-                    className="wide zelle-instructions"
-                    id="zelle-instructions"
-                    role="status"
-                    aria-atomic="true"
-                  >
-                    For {plans[plan]}, send <strong>{formatDues(duesCents[plan])}</strong> via Zelle to{' '}
-                    <strong>{zelleRecipient}</strong>. Enter your Zelle transaction ID below.
-                  </p>
-                  <label className="wide">
-                    Payment transaction ID (required)
-                    <input
-                      name="transactionId"
-                      aria-describedby="zelle-instructions"
-                      autoComplete="off"
-                      maxLength={128}
-                      required
-                      pattern=".*\S.*"
-                      placeholder="Reference from your payment receipt"
-                    />
-                  </label>
-                  <p className="wide">
-                    Use the transaction ID only. Never enter a card or bank account number.{' '}
-                    <a className="contact-help" href={'mailto:' + email}>
-                      Contact TAGS about dues
-                    </a>
-                    .
-                  </p>
+                  <MembershipPayment plan={plan} events={choices} email={email} />
                 </>
               )}
               <label className="wide">
@@ -317,13 +302,13 @@ export default function Registration({ kind, selected, events, onDismiss, email 
                   {error}
                 </p>
               )}
-              <button disabled={busy || looking} className="wide button button-green">
+              <button disabled={busy || looking || missingEvent} className="wide button button-green">
                 {busy ? 'Submitting…' : cta} <ArrowRight size={18} />
               </button>
             </form>
           )}
         </>
       )}
-    </Dialog>
+    </FormPage>
   )
 }

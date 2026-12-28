@@ -15,9 +15,9 @@ export function pledgeRequestId(source = globalThis.crypto) {
 }
 
 export async function api(path, method = 'GET', data) {
-  if (path === 'login') {
+  if (['login', 'password/setup', 'password/reset', 'admin/password'].includes(path)) {
     const challenge = await api('login/challenge', 'POST', {})
-    data = await encryptLogin(challenge, data)
+    data = await encryptLogin(challenge, data, path)
   }
   const response = await fetch('/api/' + path, {
     method,

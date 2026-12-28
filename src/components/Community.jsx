@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import { ArrowUpRight, CalendarDays, UserPlus, HandHeart, Handshake, Mail } from 'lucide-react'
 import { eventDateLabel, upcomingEvents } from '../content/events'
 import { emailLink } from '../content'
+import { forms } from '../content/forms'
 import { clockTime } from '../api'
 
-export function Events({ events, email, openForm, offline }) {
+export function Events({ events, email, offline }) {
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
     if (!events.length) return
@@ -32,20 +33,20 @@ export function Events({ events, email, openForm, offline }) {
                 {event.venue && <p>{event.venue}</p>}
                 {event.details && <p>{event.details}</p>}
                 <div className="event-actions">
-                  <button className="button button-gold" onClick={() => openForm('rsvps', event.id)}>
+                  <a className="button button-gold" href={forms.rsvps.path + '?event=' + event.id}>
                     RSVP
-                  </button>
+                  </a>
                   {event.groups?.length > 0 && (
-                    <button
+                    <a
                       className="button button-outline"
-                      onClick={() => openForm('volunteers', event.id)}
+                      href={forms.volunteers.path + '?event=' + event.id}
                     >
                       Volunteer
-                    </button>
+                    </a>
                   )}
-                  <button className="button button-outline" onClick={() => openForm('pledges', event.id)}>
+                  <a className="button button-outline" href={forms.pledges.path + '?event=' + event.id}>
                     Contribute
-                  </button>
+                  </a>
                 </div>
               </article>
             ))
@@ -59,7 +60,7 @@ export function Events({ events, email, openForm, offline }) {
   )
 }
 
-export function Membership({ membership, email, openForm }) {
+export function Membership({ membership, email }) {
   return (
     <section id="membership" className="community" aria-labelledby="membership-title">
       <div className="wrap community-inner section">
@@ -74,9 +75,9 @@ export function Membership({ membership, email, openForm }) {
               ))}
             </ul>
           )}
-          <button className="button button-green" onClick={() => openForm('memberships')}>
+          <a className="button button-green" href={forms.memberships.path}>
             <UserPlus size={19} aria-hidden="true" /> Register for membership
-          </button>
+          </a>
           <div>
             <a className="text-link" href={emailLink(email, membership.subject)}>
               Questions about dues?
@@ -85,18 +86,18 @@ export function Membership({ membership, email, openForm }) {
         </div>
         <div className="involvement">
           <h3>Other ways to get involved</h3>
-          <button className="involvement-link" onClick={() => openForm('volunteers')}>
+          <a className="involvement-link" href={forms.volunteers.path}>
             <HandHeart size={23} aria-hidden="true" /> Volunteer with us{' '}
             <ArrowUpRight size={20} aria-hidden="true" />
-          </button>
-          <button className="involvement-link" onClick={() => openForm('rsvps')}>
+          </a>
+          <a className="involvement-link" href={forms.rsvps.path}>
             <CalendarDays size={23} aria-hidden="true" /> Event RSVP{' '}
             <ArrowUpRight size={20} aria-hidden="true" />
-          </button>
-          <button className="involvement-link" onClick={() => openForm('pledges')}>
+          </a>
+          <a className="involvement-link" href={forms.pledges.path}>
             <Handshake size={23} aria-hidden="true" /> Make a contribution{' '}
             <ArrowUpRight size={20} aria-hidden="true" />
-          </button>
+          </a>
         </div>
       </div>
     </section>

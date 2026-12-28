@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react'
 import { Plus, X } from 'lucide-react'
-import { genders, householdLimit, maxAge, plans } from '../content/membership'
+import { duesCents, formatDues, genders, householdLimit, maxAge, plans, zelleRecipient } from '../content/membership'
 import { stLouisDate } from '../content/events'
 
 export function MembershipPlan({ plan, onChange }) {
-  const [year] = useState(() => stLouisDate().slice(0, 4))
+  const [year] = useState(() => Number(stLouisDate().slice(0, 4)))
   return (
     <div className="wide membership-plan">
       <label>
@@ -19,9 +19,77 @@ export function MembershipPlan({ plan, onChange }) {
       </label>
       <label>
         Membership year
-        <input name="year" readOnly value={year} />
+        <select name="year" required defaultValue={year}>
+          <option value={year}>{year}</option>
+          <option value={year + 1}>{year + 1}</option>
+        </select>
       </label>
     </div>
+  )
+}
+
+export function PaymentMethod({ value, onChange }) {
+  return (
+    <label className="wide">
+      Payment method
+      <select name="paymentMethod" required value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="zelle">Zelle</option>
+        <option value="cash">Cash at event</option>
+      </select>
+    </label>
+  )
+}
+
+export function MembershipPayment({ plan, events, email }) {
+  const [method, setMethod] = useState('zelle')
+  const cash = method === 'cash'
+  const fee = formatDues(duesCents[plan])
+  return (
+    <>
+      <PaymentMethod value={method} onChange={setMethod} />
+      <p className="wide payment-instructions" id="payment-instructions" role="status" aria-atomic="true">
+        {cash ? (
+          <>
+            Please pay <strong>{fee}</strong> for {plans[plan]} to a TAGS representative at the event.
+            We’ll approve your membership after verifying your cash payment.
+          </>
+        ) : (
+          <>
+            For {plans[plan]}, send <strong>{fee}</strong> via Zelle to <strong>{zelleRecipient}</strong>.
+            Enter your Zelle transaction ID below.
+          </>
+        )}
+      </p>
+      {cash ? (
+        <label key="cash" className="wide">
+          Event name (optional)
+          <input name="cashEvent" list="cash-events" maxLength={120} autoComplete="off"
+            aria-describedby="payment-instructions" placeholder="Choose or enter an event" />
+          <datalist id="cash-events">
+            {events.map((event) => (
+              <option key={event.id} value={event.title + ' · ' + event.date} />
+            ))}
+          </datalist>
+        </label>
+      ) : (
+        <label key="zelle" className="wide">
+          Payment transaction ID (required)
+          <input
+            name="transactionId"
+            aria-describedby="payment-instructions"
+            autoComplete="off"
+            maxLength={128}
+            required
+            pattern=".*\S.*"
+            placeholder="Reference from your payment receipt"
+          />
+        </label>
+      )}
+      <p className="wide">
+        {!cash && 'Use the transaction ID only. Never enter a card or bank account number. '}
+        <a className="contact-help" href={'mailto:' + email}>Contact TAGS about dues</a>.
+      </p>
+    </>
   )
 }
 

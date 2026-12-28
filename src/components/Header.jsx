@@ -15,7 +15,7 @@ export const navigation = [
 
 export function Brand({ organization, onClick }) {
   return (
-    <a className="brand" href="#home" onClick={onClick}>
+    <a className="brand" href="/#home" onClick={onClick}>
       <img src={organization.logo} alt="" width="72" height="72" />
       <span className="brand-name">
         <strong>{organization.shortName}</strong>{' '}

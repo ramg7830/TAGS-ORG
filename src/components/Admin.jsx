@@ -1,3 +1,4 @@
+import { PaymentMethod } from './Membership'
 import { MemberReceipt } from './MemberId'
 import { useEffect, useState } from 'react'
 import {
@@ -21,6 +22,7 @@ import {
   approvalReason,
   declineReasonLimit,
   formatDues,
+  receiptTime,
   plans,
   validDeclineReason,
 } from '../content/membership'
@@ -28,6 +30,7 @@ import { adminEventsByYear, eventDateLabel, stLouisDate } from '../content/event
 import Trustees from './Trustees'
 import { Portrait } from './Team'
 import UserAccess from './UserAccess'
+import PasswordForm from './PasswordForm'
 import { allowed, rosterFeatures } from '../content/permissions'
 
 const tabs = [
@@ -39,58 +42,18 @@ const tabs = [
   ['User access', ShieldCheck],
 ]
 
-function Login({ onLogin, busy }) {
-  return (
-    <div className="sign-in">
-      <KeyRound size={30} aria-hidden="true" />
-      <h1>Admin sign in</h1>
-      <p>
-        For TAGS administrators and authorized staff. Members and volunteers can sign up on the public site.
-      </p>
-      <form
-        className="tags-form"
-        onSubmit={(e) => {
-          e.preventDefault()
-          const form = e.currentTarget
-          const credentials = Object.fromEntries(new FormData(form))
-          form.elements.key.value = ''
-          onLogin(credentials)
-        }}
-      >
-        <label className="wide">
-          Sign-in email
-          <input type="email" required name="email" autoComplete="username" />
-        </label>
-        <label className="wide">
-          Sign-in key
-          <input
-            type="password"
-            required
-            name="key"
-            maxLength={64}
-            minLength={64}
-            autoComplete="current-password"
-          />
-        </label>
-        <button className="button button-green wide" disabled={busy}>
-          Sign in
-        </button>
-      </form>
-    </div>
-  )
-}
-
 const emailLabels = {
   receipt: 'Application receipt',
   review: 'TAGS alert',
   confirmation: 'Confirmation',
-  approval: 'TAGS approval alert',
   decline: 'Member decline notice',
   decline_alert: 'TAGS decline alert',
 }
 
-function DecisionForm({ member, status, busy, save, cancel }) {
+export function DecisionForm({ member, status, busy, save, cancel }) {
   const declining = status === 'cancelled'
+  const [method, setMethod] = useState('zelle')
+  const cash = (member.paymentMethod ?? method) === 'cash'
   const [reason, setReason] = useState('')
   const disabled = busy || (declining && !validDeclineReason(reason))
   function submit(event) {
@@ -99,7 +62,7 @@ function DecisionForm({ member, status, busy, save, cancel }) {
     save(
       'memberships/' + member.id,
       'PATCH',
-      declining ? { status, declineReason: reason.trim() } : { status },
+      declining ? { status, declineReason: reason.trim() } : { status, cashReceived: cash },
       declining ? 'Application declined. Both email notices were queued.' : 'Application approved.',
       cancel,
     )
@@ -135,13 +98,16 @@ function DecisionForm({ member, status, busy, save, cancel }) {
         </>
       ) : (
         <>
+          {!member.paymentMethod && <PaymentMethod value={method} onChange={setMethod} />}
           <p className="wide">
             Approval reason · <strong>{approvalReason}</strong>
           </p>
           <p className="wide">
             Confirm that TAGS received{' '}
-            {member.amountDueCents != null ? formatDues(member.amountDueCents) : 'the membership fee'} for{' '}
-            {member.firstName} {member.lastName}. Both the member and TAGS will receive this reason by email.
+            {member.amountDueCents != null ? formatDues(member.amountDueCents) : 'the membership fee'}
+            {cash ? ' in cash' : ' via Zelle'} for {member.firstName} {member.lastName}.{' '}
+            {cash && 'This records you as the cash recipient and issues a payment receipt. '}
+            Only the member will receive the approval email.
           </p>
         </>
       )}
@@ -156,7 +122,7 @@ function DecisionForm({ member, status, busy, save, cancel }) {
           Cancel
         </button>
         <button className={declining ? 'button remove-confirm' : 'button button-green'} disabled={disabled}>
-          {declining ? 'Confirm decline' : 'Confirm approval'}
+          {declining ? 'Confirm decline' : cash ? 'Confirm Cash Received & Approve' : 'Confirm approval'}
         </button>
       </div>
     </form>
@@ -212,6 +178,31 @@ function WriteApplication({ save, busy }) {
   )
 }
 
+export function PaymentDetails({ member }) {
+  const cash = member.paymentMethod === 'cash'
+  const method = cash ? 'Cash at event' : member.transactionId ? 'Zelle' : 'Not recorded'
+  const status = { pending: 'Pending', cancelled: 'Declined', approved: 'Verified' }[member.status]
+  return (
+    <>
+      <p><b>Payment method</b> · {method}</p>
+      {member.cashEvent && <p>Event · {member.cashEvent}</p>}
+      {member.amountDueCents != null && (
+        <p>{member.status === 'pending' ? 'Amount due' : 'Membership fee'} · {formatDues(member.amountDueCents)}</p>
+      )}
+      <p>Payment status · {member.cashStatus === 'settled' ? 'Paid' : member.cashStatus || status}</p>
+      {!cash && <p>Payment transaction ID · {member.transactionId || 'Not provided on original application'}</p>}
+      {member.cashReceipt && (
+        <>
+          <p>Cash receipt · <strong>{member.cashReceipt}</strong></p>
+          <p>Amount received · {formatDues(member.cashAmountCents)}</p>
+          <p>Received by · {member.receivedBy}</p>
+          <p>Received on · {receiptTime(member.reviewedAt)}</p>
+        </>
+      )}
+    </>
+  )
+}
+
 function Applications({ items, save, busy, emailConfigured, write }) {
   const [status, setStatus] = useState('pending')
   const [decision, setDecision] = useState(null)
@@ -236,7 +227,7 @@ function Applications({ items, save, busy, emailConfigured, write }) {
       </div>
       <p>
         {write
-          ? 'Approve a registration here. Track dues and payments separately.'
+          ? 'Verify payment before approving. Cash approvals record the payment and issue a receipt.'
           : 'Read-only access to membership applications.'}
       </p>
       {!emailConfigured && (
@@ -291,7 +282,7 @@ function Applications({ items, save, busy, emailConfigured, write }) {
               </div>
             )}
             <a href={'mailto:' + m.email}>{m.email}</a> · {m.phone}
-            <p>Member ID · {m.memberRef}</p>
+            {m.memberRef && <p>Member ID · {m.memberRef}</p>}
             {Object.entries(m.emails ?? {}).map(([kind, state]) => (
               <p key={kind}>
                 {emailLabels[kind]} · {state === 'accepted' ? 'Accepted by email provider' : state}
@@ -314,8 +305,7 @@ function Applications({ items, save, busy, emailConfigured, write }) {
                 Send queued emails
               </button>
             )}
-            {m.amountDueCents != null && <p>Membership fee · {formatDues(m.amountDueCents)}</p>}
-            <p>Payment transaction ID · {m.transactionId || 'Not provided on original application'}</p>
+            <PaymentDetails member={m} />
             {m.street1 && (
               <p>
                 Address ·{' '}
@@ -652,7 +642,8 @@ function Signups({ events, onExpired, general }) {
   )
 }
 
-export default function Admin({ organization }) {
+export default function Admin({ organization, entry, clearEntry }) {
+  const [changing, setChanging] = useState(false)
   const [data, setData] = useState(null)
   const [requestedTab, setTab] = useState('Members')
   const can = (key, action) => allowed(data.permissions, key, action)
@@ -671,12 +662,17 @@ export default function Admin({ organization }) {
   const [busy, setBusy] = useState(true)
   const [version, setVersion] = useState(0)
   function expire() {
+    setChanging(false)
     setData(null)
     setNotice('')
     setError('Session expired. Sign in again.')
   }
   useEffect(() => {
     window.scrollTo(0, 0)
+    if (entry.mode !== 'login') {
+      setBusy(false)
+      return
+    }
     let active = true
     api('admin/dashboard')
       .then((d) => {
@@ -706,7 +702,7 @@ export default function Admin({ organization }) {
     let response
     try {
       if (path) {
-        response = await api(path === 'login' ? 'login' : 'admin/' + path, method, body)
+        response = await api('admin/' + path, method, body)
         saved = true
       }
       if (path === 'logout') {
@@ -723,7 +719,7 @@ export default function Admin({ organization }) {
       else setError(saved ? 'Saved. Refresh to see the latest changes.' : e.message)
     } finally {
       setBusy(false)
-      if (path && path !== 'login') window.scrollTo(0, 0)
+      if (path) window.scrollTo(0, 0)
     }
   }
   return (
@@ -743,7 +739,7 @@ export default function Admin({ organization }) {
                   <strong>
                     {data.profile.firstName} {data.profile.lastName}
                   </strong>
-                  <span>{data.isAdmin ? 'Admin' : 'Staff'}</span>
+                  <span>{data.isSuperAdmin ? 'Super-Admin' : data.isAdmin ? 'Admin' : 'Staff'}</span>
                 </div>
                 <div className="profile-email">{data.profile.email}</div>
               </div>
@@ -752,18 +748,25 @@ export default function Admin({ organization }) {
           <a href="#home">
             <ArrowLeft size={16} /> Public site
           </a>
-          {data && (
+          {data && !changing && (
             <button disabled={busy} onClick={() => save('logout', 'POST', {})}>
               <LogOut size={16} /> Sign out
             </button>
           )}
         </div>
       </header>
-      <main className={'wrap admin-main' + (data ? '' : ' login-main')}>
-        {data && (
+      <main className={'wrap admin-main' + (data && !changing ? '' : ' login-main')}>
+        {data && !changing && (
           <>
             <div className="panel-head">
               <h1>Administration</h1>
+              <button className="text-link" disabled={busy} onClick={() => {
+                setNotice('')
+                setError('')
+                setChanging(true)
+              }}>
+                <KeyRound size={16} /> Change password
+              </button>
               <button
                 className="text-link"
                 disabled={busy}
@@ -801,11 +804,31 @@ export default function Admin({ organization }) {
             {notice}
           </p>
         )}
-        {!data ? (
+        {!data || changing ? (
           busy ? (
             <p role="status">Checking access…</p>
           ) : (
-            <Login busy={busy} onLogin={(body) => save('login', 'POST', body, '')} />
+            <PasswordForm
+              key={changing ? 'change' : 'signin'}
+              entry={changing ? { mode: 'change' } : entry}
+              profile={data?.profile}
+              onLogin={(dashboard) => {
+                clearEntry()
+                setError('')
+                setNotice('')
+                setData(dashboard)
+              }}
+              onChanged={() => {
+                clearEntry()
+                if (changing) setNotice('Password saved. Sign in with your new password.')
+                setChanging(false)
+                setData(null)
+                setTab('Members')
+                setError('')
+              }}
+              onCancel={() => setChanging(false)}
+              onExpired={expire}
+            />
           )
         ) : (
           <section className="admin-panel" aria-busy={busy}>
@@ -814,6 +837,7 @@ export default function Admin({ organization }) {
             )}
             {tab === 'User access' && (
               <UserAccess
+                isSuperAdmin={data.isSuperAdmin}
                 emailConfigured={data.emailConfigured}
                 trustees={data.trustees}
                 save={save}

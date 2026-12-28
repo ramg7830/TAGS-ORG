@@ -26,17 +26,29 @@ See the [database and API guide](database/README.md) for endpoint behavior, admi
 | `npm run build` | Produce the static website in `dist/`. |
 | `npm run preview` | Preview static assets only. Use npm run dev for the full application. |
 
+## Passwords and account recovery
+
+- **First sign-in** — Use the setup link, sign-in email and temporary password from the TAGS welcome email. Choose and confirm a personal password before opening the dashboard. The temporary password expires after 24 hours.
+- **Change password** — Any signed-in user can select **Change password** beside the Administration heading. Enter your current password or existing sign-in key, then choose and confirm the new password.
+- **Forgot password?** — Request a link from the sign-in page. Eligible accounts receive a single-use link valid for 30 minutes. Use this option if a temporary password has expired.
+
+New passwords must have at least 8 characters, including a number and a special character such as `!`, `@` or `#`. Spaces are allowed but do not count as special characters. The maximum is 128 UTF-8 bytes. Password changes sign the account out on all devices and invalidate previous reset links. Sign in again with the new password.
+
 ## Login request privacy
 
-Existing sign-in keys continue to work. On each sign-in, the browser obtains a 90-second challenge and encrypts the key with Web Crypto before submitting `email` and `encryptedKey`. A captured request cannot be reused after the Worker consumes its challenge. The browser still handles the original input, and HTTPS remains required. Treat session cookies, sign-in keys and browser traces as sensitive.
+Existing sign-in keys continue to work. On each sign-in, the browser obtains a 90-second challenge and encrypts the password with Web Crypto before submitting `email` and `encryptedKey`. A captured request cannot be reused after the Worker consumes its challenge. The browser still handles the original input, and HTTPS remains required. Treat session cookies, sign-in keys and browser traces as sensitive.
 
 Run `npm run dev` for the local database migration and preview, or restart an already migrated preview with `npm start`. These commands enable an in-memory key for local use only. If a page was open during an upgrade, reload it before signing in. An older tab can still submit the previous request format, which the updated Worker rejects.
 
 ## Staff sign-ins and permissions
 
-Existing admins retain full access. Under **Admin login → User access → Add user**, verify the person’s name and email, select permissions and choose **Create sign-in and email key**. TAGS sends the key directly to the user’s sign-in address through Resend. Admins see the email acceptance status only. Staff use the same login page as administrators.
+Both administrator roles retain all tools outside **User access**. In **User access**, an **Admin** can add staff, manage READ and WRITE, link portraits and send temporary passwords. A **Super-Admin** can also change DELETE permissions, revoke all access, delete sign-ins and grant or remove the Admin role. Staff cannot open this tab.
 
-Key emails require `RESEND_API_KEY` in the running Worker. A configured local preview also sends real emails, with keys valid only in the preview. A missing secret, rejection or timeout leaves the account unchanged. Provider acceptance does not confirm inbox delivery. If the message never arrives, verify the address and use **Email replacement key**. Keys cannot be retrieved from the dashboard.
+Migration 0016 assigns Super-Admin to the verified `tags.stl@gmail.com` sign-in. On a new database, use that email with the administrator creation command to provision it. Other addresses receive Admin. The dashboard cannot grant Super-Admin.
+
+Under **Admin login → User access → Add user**, verify the person’s name and email, select permissions and choose **Create user and email temporary password**. TAGS sends the temporary password and setup link directly to the user’s sign-in address through Resend. Admins see the email acceptance status only. Staff use the same login page as administrators.
+
+Password emails require `RESEND_API_KEY` in the running Worker. A configured local preview also sends real emails, with links to the local Worker at `http://localhost:8787`. A missing secret, rejection or timeout leaves the account unchanged. Provider acceptance does not confirm inbox delivery. If the message never arrives, verify the address and use **Email temporary password**. Passwords cannot be retrieved from the dashboard.
 
 Choose **Trustee profile** when adding staff to fill in their name and use their existing photo in the header. With **Match by full name**, an exact match to an active trustee links the sign-in automatically. For existing staff, choose **User access → Header photo** and select **Save photo link** to correct the match or switch to the profile icon. The shared TAGS admin keeps its icon. A missing photo also shows the icon.
 
@@ -50,15 +62,30 @@ Select permissions separately for each feature. Selecting all three gives full a
 | Executives Committee | View current roles | Assign or replace an officer | Clear an assignment |
 | Trustees | View trustees | Add a trustee. Updating photos from the list also needs access to that list. | Remove photos or trustees. Removing an officer also needs committee DELETE. |
 
-Only admins manage access. Use **Edit access** to update permissions. Clear all boxes and choose **Revoke access** to prevent further sign-ins. **Email replacement key** sends a new key to the saved sign-in address and invalidates the old key after the provider accepts the email. Changes revoke existing sessions. Rotate the key before restoring access if the previous key should no longer work.
+Use **Edit access** to update staff permissions. A Super-Admin can choose **Grant Admin** on a staff account. **Remove Admin** restores the saved staff permissions. With no saved permissions the user loses access. Role changes end active sessions.
+
+To suspend a staff sign-in, a Super-Admin can clear all boxes and choose **Revoke access**. **Delete user** retires the sign-in and password, releases the login email for a new invitation and preserves historical records.
+
+**Email temporary password** sends a new temporary password to the saved sign-in address. Once delivery is accepted and the update succeeds, the old password, sessions and reset links stop working.
 
 ## Member ID and public forms
 
-Choose **Family Annual** for up to four people including the applicant, or **Single Annual** for the applicant alone. The membership year follows the current calendar year in St. Louis. Enter age in whole years and choose a gender for everyone included. Use 0 for infants under one. Family details appear in admin review. The registration issues one Member ID to the primary contact.
+| Form | Shareable link |
+| --- | --- |
+| Membership | [telanganastl.org/membership](https://telanganastl.org/membership) |
+| Volunteer with us | [telanganastl.org/volunteer](https://telanganastl.org/volunteer) |
+| Event RSVP | [telanganastl.org/rsvp](https://telanganastl.org/rsvp) |
+| Make a contribution | [telanganastl.org/contribute](https://telanganastl.org/contribute) |
 
-Send $50 for Family Annual or $25 for Single Annual via Zelle to `tags.stl@gmail.com`. Enter the Zelle transaction ID on the application. Open the optional address section to include a mailing address. The receipt shows the short Member ID. Copy it and keep it private. The ID supports autofill while the application is pending. Approval and payment verification are separate decisions.
+To share a form with a specific event selected, copy its RSVP, Volunteer or Contribute link under Upcoming events. The link includes the event number in `?event=…`.
 
-Enter contact details directly on the membership application. On RSVP, volunteer and contribution forms, enter your Member ID, registered phone or email, then select **GET**. After registration or confirmation, one detail works for 30 minutes in the same browser. Otherwise, confirm one other detail. For shared email and phone combinations, use your Member ID with either contact detail. Existing full codes still work. **Clear** resets the form. **Forget this browser** ends autofill on shared devices. The transaction ID and event-specific answers must be entered for each new submission.
+Choose **Family Annual** for up to four people including the applicant, or **Single Annual** for the applicant alone. The membership year defaults to the current calendar year in St. Louis. You can also choose next year. Enter age in whole years and choose a gender for everyone included. Use 0 for infants under one. Family details appear in admin review.
+
+Family Annual costs $50 and Single Annual costs $25. Choose **Zelle** (the default) to send dues to `tags.stl@gmail.com` and enter the transaction ID. Choose **Cash at event** to pay a TAGS representative in person. You can select or type the event name, or leave it blank. Cash applications require no transaction ID.
+
+Open the optional address section to include a mailing address. After submission, the applicant sees a thank-you message. The first approval assigns a Member ID such as `TAGS-2027-AR1000` for Anu Rao. The year comes from the application. Numbers begin at 1000 for each year and follow approval order. Renewals keep the same ID.
+
+Enter contact details directly on the membership application. On RSVP, volunteer and contribution forms, enter your Member ID, registered phone or email, then select **GET**. After a successful lookup, one detail works for 30 minutes in the same browser. Otherwise, confirm one other detail. For shared email and phone combinations, use your Member ID with either contact detail. Existing full codes still work. **Clear** resets the form. **Forget this browser** ends autofill on shared devices. The Zelle transaction ID and event-specific answers must be entered for each new submission.
 
 Members can skip **GET** and enter their first name, last name, email and phone directly. When all four details match one membership contact, TAGS saves the short Member ID with the submission. Admins see it under **Signups**. Other entries are saved as guests.
 
@@ -68,16 +95,18 @@ An administrator can replace a lost code from **Members → Approved → Replace
 
 New applications queue a receipt for the applicant and a review alert for `tags.stl@gmail.com`.
 
-After verifying the Zelle payment, select **Approve**, check the fee and applicant, then select **Confirm approval**. This records **Amount Received** under **Members → Approved**. Both the member confirmation and the alert to `tags.stl@gmail.com` include this reason. Earlier approvals stay unchanged. The approval does not create a payment transaction. The alert identifies the member and the reviewer’s account name, login email and approval time in St. Louis. Use individual staff accounts to distinguish reviewers.
+After verifying the Zelle payment, select **Approve**, check the fee and applicant, then select **Confirm approval**. This records **Amount Received** under **Members → Approved**. Only the member receives the approval email, which includes the Member ID and approval reason. The reviewer stays on file. Zelle approval leaves payment bookkeeping separate.
+
+For **Cash at event**, the person collecting the full fee should open **Members → Pending review**, verify the applicant, event and amount, then choose **Approve → Confirm Cash Received & Approve**. Staff who can only write must also select the payment method. This records one settled payment with the approving account and time. **Members → Approved** shows the amount, receipt number, recipient and St. Louis time. The member receives the cash receipt and Member ID together in one approval email. Receipt numbers start at `CASH-2027-1001` for the 2027 membership year. Declining an application records no payment.
 
 To decline a pending application, choose **Decline**, enter a reason of up to 500 characters, and choose **Confirm decline**. Both the applicant and TAGS receive the reason. Include only information you want the applicant to read. The TAGS alert also identifies the reviewing account, the member and the decision time. View the saved reason under **Members → Declined**.
 
 1. Add `telanganastl.org` in [Resend Domains](https://resend.com/domains). Publish the sending records Resend supplies in Cloudflare DNS and wait for verification. Keep existing inbound mail routing intact. The sender is `TAGS Membership <membership@telanganastl.org>`. Replies go to the TAGS Gmail inbox.
 2. Create a [Resend API key](https://resend.com/api-keys) with sending access limited to that domain. Save it as the `RESEND_API_KEY` repository secret in [GitHub Actions](https://github.com/ramg7830/TAGS-ORG/settings/secrets/actions). Keep keys out of source files and the frontend.
-3. Apply migrations through 0015 using `npm run db:remote` before publishing. The deployment from `main` installs the key as a Worker secret. If you add or rotate it after release, rerun the deployment. Without a key, the dashboard shows a warning and the Worker leaves mail queued.
+3. Apply migrations through 0018 using `npm run db:remote` before publishing. The deployment from `main` installs the key as a Worker secret. If you add or rotate it after release, rerun the deployment. Without a key, the dashboard shows a warning and the Worker leaves mail queued.
 4. Open **Admin → Members** and refresh to check each email. “Accepted by email provider” means the provider accepted the request. Use [Resend logs](https://resend.com/emails) to check delivery or bounces. Check failed notifications manually.
 
-Local previews use a separate database and never inherit GitHub Actions secrets. `npm test` simulates delivery without contacting Resend. The [database guide](database/README.md) describes retries and expiration. Check [Resend limits](https://resend.com/pricing) before a large registration drive. Each registration uses two emails and each approval or decline uses two more.
+Local previews use a separate database and never inherit GitHub Actions secrets. `npm test` simulates delivery without contacting Resend. The [database guide](database/README.md) describes retries and expiration. Check [Resend limits](https://resend.com/pricing) before a large registration drive. Registration uses two emails, approval uses one and decline uses two.
 
 ### Sending real email from localhost
 

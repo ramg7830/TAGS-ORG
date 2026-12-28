@@ -5,7 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { randomBytes, createHash, generateKeyPairSync } from 'node:crypto'
 import sharp from 'sharp'
 import worker from '../worker/index.js'
-import { encryptLogin } from '../src/login.js'
+import { encryptLogin, passwordError } from '../src/login.js'
 import { api } from '../src/api.js'
 import { stLouisDate } from '../src/content/events.js'
 import { trustees as originalTrustees } from '../src/content/organization.js'
@@ -26,7 +26,7 @@ const event = {
 }
 
 // Use real SQLite constraints and transactional batches. No remote services in CI.
-function setup() {
+function setup({ superAdmin = false } = {}) {
   const db = new DatabaseSync(':memory:')
   for (const file of readdirSync('database/migrations').sort())
     db.exec(readFileSync('database/migrations/' + file, 'utf8'))
@@ -69,7 +69,7 @@ function setup() {
   db.exec(`INSERT INTO users(first_name,last_name,email) VALUES ('System','Admin','anu@example.org');
     INSERT INTO user_accounts(user_id,login_email,verified_at,password_hash)
       VALUES(1,'anu@example.org',unixepoch(),'${hash}');
-    INSERT INTO user_roles SELECT 1,id FROM roles WHERE name='Admin';`)
+    INSERT INTO user_roles SELECT 1,id FROM roles WHERE name='${superAdmin ? 'Super-Admin' : 'Admin'}';`)
   let cookie = ''
   let autofillCookie = ''
   let challengeCookie = ''
@@ -119,6 +119,13 @@ function setup() {
     if (expected === 429) return start
     return call('login', 'POST', await encryptLogin(start, credentials), expected)
   }
+  async function password(path, credentials, expected = 200) {
+    const start = await call('login/challenge', 'POST', {})
+    const encrypted = await encryptLogin(start, credentials, path)
+    assert(!JSON.stringify(encrypted).includes(credentials.newPassword))
+    assert(!JSON.stringify(encrypted).includes(credentials.key))
+    return call(path, 'POST', encrypted, expected)
+  }
   const login = (expected = 200) => signInAs({ email: person.email, key }, expected)
   return {
     db,
@@ -128,6 +135,7 @@ function setup() {
     flush,
     session: () => ({ Cookie: cookie }),
     signInAs,
+    password,
     challenge: () => ({ Cookie: challengeCookie }),
     key,
     browser: () => ({ Cookie: autofillCookie }),
@@ -368,7 +376,74 @@ function captureEmail(t, env, respond = () => Response.json({ id: crypto.randomU
   return messages
 }
 
-test('registration and approval each send separate member and TAGS emails', async (t) => {
+test('only first approvals issue IDs, in approval order within the selected year', async () => {
+  const { db, call, login, browser } = setup()
+  for (const invalid of [null, '', [year], year - 1, year + 2, year + '.0'])
+    await call('memberships', 'POST', { ...registration, year: invalid }, 409)
+  await call('memberships', 'POST', { ...registration, firstName: '123' }, 400)
+  for (const [index, selected] of [year + 1, year + 1, year, year + 1].entries()) {
+    const result = await call('memberships', 'POST', {
+      ...registration,
+      year: String(selected),
+      firstName: index === 2 ? 'sAM' : 'anu',
+      lastName: 'rao',
+      email: 'person' + index + '@example.org',
+      transactionId: 'payment-' + index,
+    }, 202)
+    assert.deepEqual(result, { ok: true, year: selected, people: 1 })
+  }
+  assert.equal(browser().Cookie, '')
+  assert.equal(db.prepare('SELECT count(*) n FROM member_cards').get().n, 0)
+  await call('member-lookup', 'POST', {
+    memberId: 'person0@example.org', memberContact: person.phone, kind: 'rsvps',
+  }, 404)
+  await login()
+  assert((await call('admin/dashboard')).memberships.every((m) => m.memberRef === null))
+  const approve = (id, code) => call('admin/memberships/' + id, 'PATCH', { status: 'approved' }, code)
+  await call('admin/memberships/4', 'PATCH', { status: 'cancelled', declineReason: 'Duplicate' })
+  await approve(2)
+  await approve(2, 409)
+  await approve(3)
+  await approve(1)
+  assert.deepEqual(Object.fromEntries((await call('admin/dashboard')).memberships.map((m) => [m.id, m.memberRef])), {
+    1: 'TAGS-' + (year + 1) + '-AR1001',
+    2: 'TAGS-' + (year + 1) + '-AR1000',
+    3: 'TAGS-' + year + '-SR1000',
+    4: null,
+  })
+  db.exec('UPDATE member_sequences SET last_number=9999')
+  await call('memberships', 'POST', registration, 202)
+  await approve(5, 409)
+  assert.equal(db.prepare('SELECT status FROM memberships WHERE id=5').get().status, 'pending')
+  assert.equal(db.prepare("SELECT count(*) n FROM membership_emails WHERE kind='confirmation'").get().n, 3)
+})
+
+test('upgrade preserves approved cards, retires provisional IDs and stops outstanding approval alerts', () => {
+  const db = new DatabaseSync(':memory:')
+  const migration = '0017_approved_member_ids.sql'
+  for (const file of readdirSync('database/migrations').sort().filter((file) => file < migration))
+    db.exec(readFileSync('database/migrations/' + file, 'utf8'))
+  db.exec(`
+    INSERT INTO users(first_name,last_name,email) VALUES ('Ann','Rao','a@example.org'),('Sam','Patel','b@example.org');
+    INSERT INTO user_accounts(user_id,login_email) VALUES (1,'admin@example.org');
+    INSERT INTO memberships(user_id,membership_type,membership_year) VALUES (1,'family_annual',2025),(2,'single_annual',2027);
+    UPDATE memberships SET status='approved',reviewed_by=1 WHERE id=1;
+    INSERT INTO member_cards(user_id,lookup_hash) VALUES (2,randomblob(32));
+    INSERT INTO member_autofill_sessions VALUES(randomblob(32),2,unixepoch()+300);
+    INSERT INTO contribution_pledges(request_id,user_id,member_id,amount_cents)
+      SELECT member_ref,user_id,member_ref,500 FROM member_cards;
+  `)
+  const legacy = db.prepare('SELECT member_ref FROM member_cards WHERE user_id=1').get().member_ref
+  db.exec(readFileSync('database/migrations/' + migration, 'utf8'))
+  assert.deepEqual(db.prepare('SELECT member_id FROM contribution_pledges ORDER BY user_id').all().map((r) => r.member_id), [legacy, null])
+  assert.equal(db.prepare('SELECT count(*) n FROM member_autofill_sessions').get().n, 0)
+  assert.equal(db.prepare("SELECT next_attempt_at FROM membership_emails WHERE kind='approval'").get().next_attempt_at, null)
+  db.exec("UPDATE memberships SET status='approved',reviewed_by=1 WHERE id=2")
+  assert.equal(db.prepare('SELECT member_ref FROM member_cards WHERE user_id=2').get().member_ref, 'TAGS-2027-SP1000')
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
+})
+
+test('registration notifies both parties and approval sends the ID only to the member', async (t) => {
   const { call, login, env, flush, db } = setup()
   const messages = captureEmail(t, env)
   const body = {
@@ -381,7 +456,8 @@ test('registration and approval each send separate member and TAGS emails', asyn
   await flush()
   assert.equal(result.membershipId, undefined)
   assert.equal(result.emailQueued, true)
-  const [ref, secret] = result.memberId.split('.')
+  assert.equal(result.memberId, undefined)
+  const ref = 'TAGS-' + year + '-AR1000'
   const contact = 'tags.stl@gmail.com'
   assert.deepEqual(
     messages.map((m) => m.body.to),
@@ -400,29 +476,25 @@ test('registration and approval each send separate member and TAGS emails', asyn
   await flush()
   await call('admin/memberships/1', 'PATCH', { status: 'approved' }, 409)
   await worker.scheduled({}, env)
-  assert.equal(messages.length, 4)
+  assert.equal(messages.length, 3)
   assert.deepEqual(messages[2].body.to, [person.email])
   assert.match(messages[2].body.subject, /confirmed/)
   for (const mail of messages.slice(0, 2)) assert.doesNotMatch(mail.body.text, /Amount Received/)
   for (const mail of messages.slice(2)) assert.match(mail.body.text, /^Approval reason: Amount Received$/m)
   assert.equal(db.prepare('SELECT count(*) n FROM membership_payments').get().n, 0)
-  assert.deepEqual(messages[3].body.to, [contact])
-  assert.match(messages[3].body.subject, /membership approved/i)
-  assert.match(messages[3].body.text, /Anu Rao/)
-  assert.match(messages[3].body.text, /System Admin.*anu@example\.org/)
-  assert.doesNotMatch(messages[3].body.text, /unrelated@example.org/)
+  for (const mail of messages.slice(0, 2)) assert.doesNotMatch(mail.body.text, /Member ID/)
+  assert(messages[2].body.text.includes('Member ID: ' + ref))
   assert.doesNotMatch(messages[2].body.text, /System Admin|anu@example\.org/)
-  assert.equal(new Set(messages.map((m) => m.headers['Idempotency-Key'])).size, 4)
+  assert.equal(new Set(messages.map((m) => m.headers['Idempotency-Key'])).size, 3)
   for (const { url, method, headers, body } of messages) {
     assert.equal(url, 'https://api.resend.com/emails')
     assert.equal(method, 'POST')
     assert.equal(headers.Authorization, 'Bearer test-only')
     assert.equal(body.reply_to, contact)
     assert.match(body.from, /membership@telanganastl.org/)
-    assert(body.text.includes(ref))
+    assert.doesNotMatch(body.text, /\.[0-9a-f]{32}/)
     assert(body.text.includes(year + ' Family Annual'))
     for (const value of [
-      secret,
       registration.transactionId,
       'private comment',
       address.street1,
@@ -440,15 +512,14 @@ test('registration and approval each send separate member and TAGS emails', asyn
     receipt: 'accepted',
     review: 'accepted',
     confirmation: 'accepted',
-    approval: 'accepted',
   })
   assert.equal(
     db.prepare('SELECT count(*) n FROM membership_emails WHERE accepted_at IS NOT NULL').get().n,
-    4,
+    3,
   )
 })
 
-test('the TAGS approval notice retains the actual reviewer after account and profile changes', async (t) => {
+test('delayed delivery never sends an internal approval or exposes a reviewer', async (t) => {
   const { db, env, call, login } = setup()
   await call('memberships', 'POST', { ...registration, email: 'member@example.org' }, 202)
   await login()
@@ -459,12 +530,11 @@ test('the TAGS approval notice retains the actual reviewer after account and pro
   )
   const messages = captureEmail(t, env)
   await worker.scheduled({}, env)
-  const notices = messages.filter(
-    (m) => m.body.to[0] === 'tags.stl@gmail.com' && /membership approved/i.test(m.body.subject),
-  )
-  assert.equal(notices.length, 1)
-  assert.match(notices[0].body.text, /Dana Patel.*anu@example\.org/)
-  assert.doesNotMatch(notices[0].body.text, /Spoof|profile@example|new@example/)
+  assert.equal(messages.length, 3)
+  assert.deepEqual(messages.map((m) => m.body.to[0]), ['member@example.org', 'tags.stl@gmail.com', 'member@example.org'])
+  assert.match(messages[1].body.subject, /New TAGS membership application/)
+  for (const m of messages.slice(0, 2)) assert.doesNotMatch(m.body.text, /Member ID/)
+  assert.match(messages[2].body.text, /Member ID: TAGS-/)
   for (const { body } of messages.filter((m) => m.body.to[0] === 'member@example.org'))
     assert.doesNotMatch(body.text, /Patel|anu@example/)
 })
@@ -524,7 +594,7 @@ test('only admins can send due mail after enabling email, once for the selected 
   await call(path, 'POST', {})
   assert.deepEqual(
     messages.map((m) => m.body.to),
-    [[person.email], ['tags.stl@gmail.com'], [person.email], ['tags.stl@gmail.com']],
+    [[person.email], ['tags.stl@gmail.com'], [person.email]],
   )
   const { memberships } = await call('admin/dashboard')
   assert.equal(memberships.find((m) => m.id === 1).emails.confirmation, 'accepted')
@@ -572,7 +642,9 @@ test('declines require a member-facing reason and notify only the member and TAG
   assert.match(alert.text, /Declined by System Admin.*anu@example\.org/)
   assert.match(alert.text, /Declined on .*C[DS]T/)
   assert.match(alert.text, /Anu Rao/)
-  assert(alert.text.includes(memberId.split('.')[0]))
+  assert.equal(memberId, undefined)
+  assert.doesNotMatch(alert.text, /Member ID/)
+  assert.equal(db.prepare('SELECT count(*) n FROM member_cards').get().n, 0)
   for (const mail of [member, alert]) {
     assert.match(mail.subject, /declined/i)
     assert.doesNotMatch(mail.text, /Amount Received/)
@@ -581,7 +653,6 @@ test('declines require a member-facing reason and notify only the member and TAG
     for (const value of [
       'spoof@example.org',
       'private note',
-      memberId.split('.')[1],
       registration.transactionId,
     ])
       assert(!mail.text.includes(value))
@@ -690,7 +761,7 @@ test('registration requires a reference, accepts no address, and rolls back dupl
   await call('memberships', 'POST', { ...registration, address: { city: 'Test' } }, 400)
   assert.equal(db.prepare('SELECT COUNT(*) n FROM memberships').get().n, 0)
   const result = await call('memberships', 'POST', registration, 202)
-  assert.match(result.memberId, /^TAGS-[A-F0-9]{10}\.[a-f0-9]{32}$/)
+  assert.equal(result.memberId, undefined)
   await call(
     'memberships',
     'POST',
@@ -700,30 +771,34 @@ test('registration requires a reference, accepts no address, and rolls back dupl
   assert.equal(db.prepare('SELECT COUNT(*) n FROM addresses').get().n, 0)
   assert.equal(db.prepare('SELECT COUNT(*) n FROM users').get().n, 2)
   assert.equal(db.prepare('SELECT COUNT(*) n FROM membership_payments').get().n, 0)
-  assert.equal(db.prepare('SELECT COUNT(*) n FROM member_cards').get().n, 1)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM member_cards').get().n, 0)
   const other = await call(
     'memberships',
     'POST',
     { ...registration, email: 'other@example.com', transactionId: 'other' },
     202,
   )
-  assert.notEqual(other.memberId, result.memberId)
+  assert.equal(other.memberId, undefined)
 })
 
 test('full codes work without contact confirmation and only membership lookup returns an address', async () => {
   const { call, login, db } = setup()
-  const { memberId } = await call(
+  await call(
     'memberships',
     'POST',
     { ...registration, address, comments: 'private' },
     202,
   )
+  await call('admin/memberships/1/reissue', 'POST', {}, 401)
+  await login()
+  await call('admin/memberships/1/reissue', 'POST', {}, 409)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  const { memberId } = await call('admin/memberships/1/reissue', 'POST', {})
   const [ref] = memberId.split('.')
   await call('member-lookup', 'POST', { memberId: ref }, 404)
   await call('member-lookup', 'POST', { memberId: ref + '.' + '0'.repeat(32) }, 404)
   await call('member-lookup', 'POST', { memberId }, 403, { Origin: 'https://unrelated.example' })
   await call('member-lookup', 'POST', { memberId, kind: 'memberships' }, 403, { 'X-TAGS-Request': '' })
-  await call('admin/memberships/1/reissue', 'POST', {}, 401)
   const profile = { ...person, phone: '3145551212' }
   assert.deepEqual(await call('member-lookup', 'POST', { memberId, kind: 'memberships' }), {
     ...profile,
@@ -732,14 +807,11 @@ test('full codes work without contact confirmation and only membership lookup re
   for (const kind of ['rsvps', 'volunteers', 'pledges'])
     assert.deepEqual(await call('member-lookup', 'POST', { memberId, kind }), profile)
   await call('pledges', 'POST', { memberId: ref, amount: '1', requestId: crypto.randomUUID() }, 404)
-  await login()
   const dashboard = await call('admin/dashboard')
   assert(!JSON.stringify(dashboard).includes(memberId))
   assert.equal(dashboard.memberships[0].transactionId, registration.transactionId)
   assert.equal(dashboard.memberships[0].memberRef, ref)
   assert.equal(dashboard.memberships[0].zip, '01234')
-  await call('admin/memberships/1/reissue', 'POST', {}, 409)
-  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
   assert.equal(db.prepare('SELECT address_id FROM users WHERE id=2').get().address_id, 1)
   const replacement = await call('admin/memberships/1/reissue', 'POST', {})
   assert.equal(replacement.memberId.split('.')[0], ref)
@@ -751,8 +823,10 @@ test('short IDs require a matching email or phone on lookup and submission and n
   const { call, login, db } = setup()
   await login()
   await call('admin/events', 'POST', event, 201)
+  await call('memberships', 'POST', { ...registration, address }, 202)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  const { memberId: full } = await call('admin/memberships/1/reissue', 'POST', {})
   await call('admin/logout', 'POST', {})
-  const { memberId: full } = await call('memberships', 'POST', { ...registration, address }, 202)
   const memberId = full.split('.')[0].toLowerCase()
   const profile = { ...person, phone: '3145551212' }
   for (const [kind, memberContact] of [
@@ -793,20 +867,19 @@ test('short IDs require a matching email or phone on lookup and submission and n
     404,
   )
   assert.deepEqual(await call('member-lookup', 'POST', { memberId: full, kind: 'volunteers' }), profile)
-  await login()
-  await call('admin/memberships/1', 'PATCH', {
-    status: 'cancelled',
-    declineReason: 'Could not verify payment.',
-  })
-  await call('member-lookup', 'POST', { ...short, kind: 'volunteers' }, 404)
+
 })
 
 test('one detail matches the current browser only, expires, and grants no membership or admin rights', async () => {
-  const { db, call, browser } = setup()
-  const { memberId } = await call('memberships', 'POST', { ...registration, address }, 202)
+  const { db, call, browser, login } = setup()
+  await call('memberships', 'POST', { ...registration, address }, 202)
+  assert.equal(browser().Cookie, '')
+  await login()
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  const ref = (await call('admin/dashboard')).memberships[0].memberRef
+  await call('member-lookup', 'POST', { memberId: ref, memberContact: person.email, kind: 'pledges' })
   const first = browser()
   assert.match(first.Cookie, /^__Host-tags-autofill=[0-9a-f]{64}$/)
-  const ref = memberId.split('.')[0]
   const profile = { ...person, phone: '3145551212' }
   for (const value of [ref.toLowerCase(), ' ANU@EXAMPLE.ORG ', '+1 (314) 555-1212']) {
     const body = { kind: 'volunteers', memberId: value }
@@ -825,6 +898,11 @@ test('one detail matches the current browser only, expires, and grants no member
     { ...registration, email: 'different@example.org', transactionId: 'other' },
     202,
   )
+  assert.deepEqual(browser(), first)
+  await call('admin/memberships/2', 'PATCH', { status: 'approved' })
+  await call('member-lookup', 'POST', {
+    kind: 'pledges', memberId: 'different@example.org', memberContact: person.phone,
+  })
   await call('member-lookup', 'POST', details, 404, browser())
   await call('member-lookup', 'POST', { ...details, memberId: 'different@example.org' }, 404, first)
   // The second membership shares the same phone as the first.
@@ -843,8 +921,10 @@ test('one detail matches the current browser only, expires, and grants no member
 
 test('email and phone work in either order, with no arbitrary choice on shared details', async () => {
   const { db, call, browser, login } = setup()
-  const { memberId } = await call('memberships', 'POST', { ...registration, phone: '+1 314 555 1212' }, 202)
-  const ref = memberId.split('.')[0]
+  await call('memberships', 'POST', { ...registration, phone: '+1 314 555 1212' }, 202)
+  await login()
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  const ref = (await call('admin/dashboard')).memberships[0].memberRef
   const body = { kind: 'rsvps', memberId: 'AnU@example.org', memberContact: person.phone }
   for (const [a, b] of [
     [person.phone, person.email],
@@ -862,11 +942,11 @@ test('email and phone work in either order, with no arbitrary choice on shared d
     await call('member-lookup', 'POST', { ...body, memberContact: wrong }, 404)
   }
   await call('memberships', 'POST', { ...registration, firstName: 'Different', transactionId: 'second' }, 202)
+  await call('member-lookup', 'POST', body)
+  await call('admin/memberships/2', 'PATCH', { status: 'approved' })
   await call('member-lookup', 'POST', body, 404)
   await call('member-lookup', 'POST', { ...body, memberContact: ref })
   const session = browser()
-  await login()
-  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
   await call('admin/memberships/1/reissue', 'POST', {})
   await call('member-lookup', 'POST', { kind: 'volunteers', memberId: ref }, 404, session)
   assert.equal(db.prepare('SELECT count(*) n FROM member_autofill_sessions WHERE user_id=2').get().n, 0)
@@ -876,7 +956,9 @@ test('manual participation links one matching member privately across all three 
   const { call, login, db } = setup()
   await login()
   await call('admin/events', 'POST', event, 201)
-  const { memberId } = await call('memberships', 'POST', { ...registration, firstName: 'Anu Devi' }, 202)
+  await call('memberships', 'POST', { ...registration, firstName: 'Anu Devi' }, 202)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  const { memberId } = await call('admin/memberships/1/reissue', 'POST', {})
   const ref = memberId.split('.')[0]
   const detail = {
     firstName: '  ANU   devi ',
@@ -894,7 +976,6 @@ test('manual participation links one matching member privately across all three 
     const result = await call(kind, 'POST', { ...detail, requestId: crypto.randomUUID() }, 202)
     assert.deepEqual(result, { ok: true })
   }
-  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
   await call('pledges', 'POST', { ...detail, eventId: '', requestId: crypto.randomUUID() }, 202)
   const roster = await call('admin/roster/1')
   for (const rows of Object.values(roster)) {
@@ -904,7 +985,7 @@ test('manual participation links one matching member privately across all three 
   }
   assert.equal((await call('admin/roster/general')).pledges[0].member_id, ref)
   assert.equal(db.prepare('SELECT COUNT(*) n FROM users').get().n, 2)
-  assert.equal(db.prepare('SELECT COUNT(*) n FROM member_autofill_sessions').get().n, 1)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM member_autofill_sessions').get().n, 0)
   await call('rsvps', 'POST', { ...detail, memberId, attendees: 10 }, 202)
   assert.equal(db.prepare('SELECT attendee_count FROM event_rsvps').get().attendee_count, 3)
   assert(!JSON.stringify(roster).includes(memberId))
@@ -927,22 +1008,22 @@ test('manual attribution requires all four fields, accepts legacy members and sk
     assert.equal(guest.member_id, null)
     assert.notEqual(guest.user_id, 2)
   }
+  assert.equal((await pledge({})).member_id, null)
+  await login()
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
   // An imported member may have no guest key or private lookup code.
   db.exec(`INSERT INTO users(first_name,last_name,email,phone) VALUES ('Anu','Rao','anu@example.org','+1 314-555-1212');
-    INSERT INTO user_roles SELECT (SELECT max(id) FROM users),id FROM roles WHERE name='Member';`)
+    INSERT INTO user_roles SELECT (SELECT max(id) FROM users),id FROM roles WHERE name='Member';
+    INSERT INTO member_cards(user_id,member_ref) SELECT max(id),'TAGS-AABBCCDDEE' FROM users;`)
   const legacy = db.prepare('SELECT user_id,member_ref FROM member_cards ORDER BY user_id DESC LIMIT 1').get()
   const ambiguous = await pledge({})
   assert.equal(ambiguous.member_id, null)
   assert(![2, legacy.user_id].includes(ambiguous.user_id))
-  await login()
-  await call('admin/memberships/1', 'PATCH', {
-    status: 'cancelled',
-    declineReason: 'Could not verify payment.',
-  })
-  const matched = await pledge({})
-  assert.equal(matched.user_id, legacy.user_id)
-  assert.equal(matched.member_id, legacy.member_ref)
   db.prepare('DELETE FROM user_roles WHERE user_id=?').run(legacy.user_id)
+  const matched = await pledge({})
+  assert.equal(matched.user_id, 2)
+  assert.equal(matched.member_id, 'TAGS-' + year + '-AR1000')
+  db.exec("INSERT INTO user_roles SELECT (SELECT max(user_id) FROM member_cards),id FROM roles WHERE name='Member'")
   const guest = await pledge({})
   assert.equal(guest.member_id, null)
   assert.equal(guest.user_id, ambiguous.user_id)
@@ -952,8 +1033,10 @@ test('renewals and all three other forms reuse one verified user without grantin
   const { signInAs, call, login, db } = setup()
   await login()
   await call('admin/events', 'POST', event, 201)
+  await call('memberships', 'POST', { ...registration, address }, 202)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  const { memberId } = await call('admin/memberships/1/reissue', 'POST', {})
   await call('admin/logout', 'POST', {})
-  const { memberId } = await call('memberships', 'POST', { ...registration, address }, 202)
   const detail = {
     memberId,
     eventId: 1,
@@ -987,7 +1070,6 @@ test('renewals and all three other forms reuse one verified user without grantin
   await call('admin/dashboard', 'GET', undefined, 401)
   await signInAs({ email: person.email, key: memberId }, 401)
   await login()
-  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
   await call('admin/memberships/2', 'PATCH', { status: 'approved' })
   const renewed = await call('member-lookup', 'POST', { memberId, kind: 'memberships' })
   assert.equal(renewed.address.city, 'Ballwin')
@@ -995,7 +1077,11 @@ test('renewals and all three other forms reuse one verified user without grantin
 
 test('manual contact matches cannot leak a new address or revive a declined lookup code', async () => {
   const { call, login, db } = setup()
-  const { memberId } = await call('memberships', 'POST', registration, 202)
+  await call('memberships', 'POST', registration, 202)
+  const memberId = 'TAGS-0123456789.' + 'a'.repeat(32)
+  db.prepare('INSERT INTO member_cards(user_id,member_ref,lookup_hash) VALUES(2,?,?)').run(
+    memberId.split('.')[0], createHash('sha256').update('a'.repeat(32)).digest(),
+  )
   await login()
   await call('admin/memberships/1', 'PATCH', {
     status: 'cancelled',
@@ -1056,6 +1142,113 @@ const relatives = [
   { firstName: 'Baby', lastName: 'Rao', age: 0, gender: 'Prefer not to say' },
 ]
 
+const cashApplication = { ...registration, transactionId: undefined, paymentMethod: 'cash' }
+
+test('cash approval settles the saved fee once and sends the receipt only to the member', async (t) => {
+  const { db, call, login, flush, env } = setup()
+  const messages = captureEmail(t, env)
+  const body = {
+    ...cashApplication, year: String(year + 1), cashEvent: '  Bathukamma  ', familyMembers: relatives,
+    status: 'approved', cashReceived: true, amountDueCents: 1, receivedBy: 2, email: 'member@example.org',
+  }
+  const result = await call('memberships', 'POST', body, 202)
+  await flush()
+  assert.equal(result.memberId, undefined)
+  assert.equal(messages.length, 2)
+  assert.match(messages[0].body.text, /\$50/)
+  assert.match(messages[1].body.text, /cash payment/)
+  for (const mail of messages) assert.doesNotMatch(mail.body.text, /Zelle|CASH-|Member ID/)
+  await call('memberships', 'POST', body, 409)
+  const path = 'admin/memberships/1'
+  const decision = { status: 'approved', cashReceived: true, amount: 1, receivedBy: 2 }
+  await call(path, 'PATCH', decision, 401)
+  await login()
+  const [pending] = (await call('admin/dashboard')).memberships
+  assert.equal(pending.paymentMethod, 'cash')
+  assert.equal(pending.cashEvent, 'Bathukamma')
+  assert.equal(pending.amountDueCents, 5000)
+  assert.equal(pending.transactionId, null)
+  assert.equal(pending.cashReceipt, null)
+  assert.equal(pending.memberRef, null)
+  assert.equal(pending.status, 'pending')
+  assert.deepEqual(pending.familyMembers, relatives)
+  for (const cashReceived of [undefined, false, 'true', 1])
+    await call(path, 'PATCH', { status: 'approved', cashReceived }, 409)
+  assert.equal(db.prepare('SELECT count(*) n FROM membership_payments').get().n, 0)
+  await call(path, 'PATCH', decision)
+  await flush()
+  await call(path, 'PATCH', decision, 409)
+  await worker.scheduled({}, env)
+  const [approved] = (await call('admin/dashboard')).memberships
+  assert.equal(approved.memberRef, 'TAGS-' + (year + 1) + '-AR1000')
+  assert.equal(approved.receivedBy, 'System Admin')
+  assert.equal(approved.cashAmountCents, 5000)
+  assert.equal(approved.cashStatus, 'settled')
+  assert.equal(approved.cashReceipt, 'CASH-' + (year + 1) + '-1001')
+  const payments = db.prepare('SELECT *,unixepoch(created_at) received FROM membership_payments').all()
+  assert.equal(payments.length, 1)
+  assert.equal(payments[0].received_by, 1)
+  assert.equal(payments[0].received, approved.reviewedAt)
+  assert.equal(payments[0].transaction_id, approved.cashReceipt)
+  const summary = db.prepare('SELECT paid,paid_cents FROM membership_summary').get()
+  assert.equal(summary.paid, 1)
+  assert.equal(summary.paid_cents, 5000)
+  assert.equal(messages.length, 3)
+  const confirmation = messages[2].body
+  assert.deepEqual(confirmation.to, [body.email])
+  assert(confirmation.text.includes(approved.cashReceipt))
+  assert(confirmation.text.includes(approved.memberRef))
+  assert.match(confirmation.text, /Amount received: \$50 USD/)
+  assert.match(confirmation.text, /Received on: .*C[DS]T/)
+  assert.doesNotMatch(confirmation.text, /System Admin|Zelle/)
+})
+
+test('cash can omit an event, and declines consume no receipt number', async () => {
+  const { db, call, login } = setup()
+  await login()
+  for (const [index, selected] of [year, year, year, year + 1].entries()) {
+    await call('memberships', 'POST', {
+      ...cashApplication, plan: 'single_annual', email: 'guest' + index + '@example.org', year: selected,
+    }, 202)
+    await call('admin/memberships/' + (index + 1), 'PATCH', index === 0
+      ? { status: 'cancelled', declineReason: 'No cash received.' }
+      : { status: 'approved', cashReceived: true })
+  }
+  const payments = db.prepare('SELECT transaction_id,amount_cents FROM membership_payments ORDER BY id').all()
+  assert.deepEqual(payments.map((p) => p.transaction_id), [
+    'CASH-' + year + '-1001', 'CASH-' + year + '-1002', 'CASH-' + (year + 1) + '-1001',
+  ])
+  assert(payments.every((p) => p.amount_cents === 2500))
+  assert.equal(db.prepare('SELECT paid FROM membership_summary WHERE id=1').get().paid, 0)
+})
+
+test('payment methods cannot bypass Zelle validation or mix payment details', async () => {
+  const { call, login, db } = setup()
+  for (const change of [
+    { paymentMethod: 'zelle' }, { paymentMethod: null }, { paymentMethod: 'check' },
+    { cashEvent: 'a'.repeat(121) }, { cashEvent: 'A\nB' }, { transactionId: 'fake' },
+    { ...registration, paymentMethod: 'zelle', cashEvent: 'Bonalu' },
+  ]) await call('memberships', 'POST', { ...cashApplication, ...change }, 400)
+  assert.equal(db.prepare('SELECT count(*) n FROM memberships').get().n, 0)
+  await call('memberships', 'POST', registration, 202)
+  await login()
+  await call('admin/memberships/1', 'PATCH', { status: 'approved', cashReceived: true }, 409)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  assert.equal(db.prepare('SELECT count(*) n FROM membership_payments').get().n, 0)
+})
+
+test('a failed cash approval rolls back the receipt, member card and confirmation together', async () => {
+  const { call, login, db } = setup()
+  await call('memberships', 'POST', cashApplication, 202)
+  await login()
+  db.prepare('INSERT INTO member_sequences VALUES(?,9999)').run(year)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved', cashReceived: true }, 409)
+  assert.equal(db.prepare('SELECT status FROM memberships').get().status, 'pending')
+  for (const table of ['membership_payments', 'cash_receipt_sequences', 'member_cards'])
+    assert.equal(db.prepare('SELECT count(*) n FROM ' + table).get().n, 0)
+  assert.equal(db.prepare("SELECT count(*) n FROM membership_emails WHERE kind='confirmation'").get().n, 0)
+})
+
 test('dues come from the selected plan and a Zelle reference does not settle payment', async () => {
   const { call, db, login } = setup()
   for (const plan of ['family_annual', 'single_annual']) {
@@ -1104,8 +1297,7 @@ test('Family Annual covers four including the applicant and keeps household deta
     () => db.exec("UPDATE memberships SET membership_type='single_annual' WHERE id=1"),
     /Remove additional/,
   )
-  const contact = await call('member-lookup', 'POST', { memberId: result.memberId, kind: 'memberships' })
-  assert.deepEqual(contact, { ...person, phone: '3145551212' })
+  assert.equal(result.memberId, undefined)
   await login()
   const [app] = (await call('admin/dashboard')).memberships
   assert.equal(app.age, 35)
@@ -1114,6 +1306,9 @@ test('Family Annual covers four including the applicant and keeps household deta
   assert.equal(app.year, year)
   assert.deepEqual(app.familyMembers, relatives)
   await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  const { memberId } = await call('admin/memberships/1/reissue', 'POST', {})
+  const contact = await call('member-lookup', 'POST', { memberId, kind: 'memberships' })
+  assert.deepEqual(contact, { ...person, phone: '3145551212' })
   assert.deepEqual((await call('admin/dashboard')).memberships[0].familyMembers, relatives)
 })
 
@@ -1259,22 +1454,32 @@ test('public photo URLs follow replacements, deactivation and explicit deletion'
   assert.equal(row.photo_version, 3)
 })
 const staff = { firstName: 'Lee', lastName: 'Helper', email: 'lee@example.org' }
-function mailedKey(message) {
+function mailedPassword(message) {
   assert.deepEqual(message.body.to, [staff.email])
-  const match = message.body.text.match(/^([a-f0-9]{64})$/m)
-  assert(match, 'One sign-in key on its own line')
+  const match = message.body.text.match(/^([0-9]{1,3}-[a-f0-9]{32})$/m)
+  assert(match, 'One temporary password on its own line')
+  assert.equal(passwordError(match[1]), undefined)
   return match[1]
 }
 
+async function activate(call, message) {
+  const newPassword = 'test password 1! ' + randomBytes(8).toString('hex')
+  const start = await call('login/challenge', 'POST', {})
+  const path = 'password/setup'
+  const body = { email: staff.email, key: mailedPassword(message), newPassword }
+  await call(path, 'POST', await encryptLogin(start, body, path))
+  return newPassword
+}
+
 async function limited(t, permissions) {
-  const app = setup()
+  const app = setup({ superAdmin: true })
   const messages = captureEmail(t, app.env)
   await app.login()
   const result = await app.call('admin/access', 'POST', { ...staff, permissions }, 201)
   assert.deepEqual(result, { id: result.id, emailAccepted: true })
-  const key = mailedKey(messages[0])
+  const key = await activate(app.call, messages[0])
   const signIn = (expected = 200) => app.signInAs({ email: staff.email, key }, expected)
-  return { ...app, signIn, account: result, messages }
+  return { ...app, signIn, account: result, messages, staffPassword: key }
 }
 
 test('dashboard profile follows the signed-in account and uses its login email', async (t) => {
@@ -1306,7 +1511,8 @@ test('trustee portraits appear for restricted users without exposing the trustee
     201,
   )
   const accountPath = 'admin/access/' + user.id + '/photo'
-  const signIn = () => signInAs({ email: staff.email, key: mailedKey(messages[0]) })
+  const key = await activate(call, messages[0])
+  const signIn = () => signInAs({ email: staff.email, key })
   assert.equal((await call('admin/access')).accounts[0].trusteeId, 'sharath-rao')
   assert.equal((await call('admin/dashboard')).profile.photo, undefined)
   await signIn()
@@ -1373,7 +1579,7 @@ test('portrait migration connects exact trustee names and leaves shared and unma
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
 })
 
-test('access management is admin-only and cannot assign roles, expose keys or modify the admin', async (t) => {
+test('staff cannot manage access and delegated grants cannot expose keys or modify a Super-Admin', async (t) => {
   const { call, account, signIn, db, messages } = await limited(t, { events: ['READ'] })
   const admin = await call('admin/dashboard')
   assert.equal(admin.isAdmin, true)
@@ -1381,7 +1587,7 @@ test('access management is admin-only and cannot assign roles, expose keys or mo
   const { accounts } = await call('admin/access')
   assert.equal(accounts.length, 1)
   assert.equal(accounts[0].id, account.id)
-  assert(!JSON.stringify(accounts).includes(mailedKey(messages[0])))
+  assert(!JSON.stringify(accounts).includes(mailedPassword(messages[0])))
   assert(!JSON.stringify(accounts).includes('key-v1:'))
   for (const permissions of [
     { access: ['READ'] },
@@ -1471,8 +1677,8 @@ test('read-only users cannot mutate and access changes revoke sessions and stale
   const rotated = await call(path + '/key', 'POST', { revision: 2, email: 'unrelated@example.org' })
   assert.deepEqual(rotated, { ok: true, emailAccepted: true })
   assert.equal(messages.length, 2)
-  const replacement = mailedKey(messages[1])
-  assert.notEqual(replacement, mailedKey(messages[0]))
+  const replacement = await activate(call, messages[1])
+  assert.notEqual(mailedPassword(messages[1]), mailedPassword(messages[0]))
   await signIn(401)
   await signInAs({ email: staff.email, key: replacement })
   await login()
@@ -1502,8 +1708,8 @@ test('staff decisions use the authenticated reviewer and respect independent ros
   await call('admin/memberships/1', 'PATCH', { status: 'approved', reviewed_by: 1 })
   assert.equal(db.prepare('SELECT reviewed_by FROM memberships').get().reviewed_by, account.id)
   assert.equal(
-    db.prepare("SELECT approver_email FROM membership_emails WHERE kind='approval'").get().approver_email,
-    staff.email,
+    db.prepare("SELECT count(*) n FROM membership_emails WHERE kind='approval'").get().n,
+    0,
   )
   assert.deepEqual(Object.keys(await call('admin/roster/1')).sort(), ['pledges', 'volunteers'])
   await call('admin/roster/general')
@@ -1527,7 +1733,7 @@ test('committee write and delete are checked separately for each changed seat', 
   }
 })
 
-test('staff keys go only to the sign-in inbox and never into admin responses, URLs or the membership queue', async (t) => {
+test('temporary passwords go only to the sign-in inbox and never into admin responses, URLs or the membership queue', async (t) => {
   const { call, db, env, login } = setup()
   const messages = captureEmail(t, env)
   await login()
@@ -1541,11 +1747,11 @@ test('staff keys go only to the sign-in inbox and never into admin responses, UR
   assert.deepEqual(rotated, { ok: true, emailAccepted: true })
   assert.equal(messages.length, 2)
   for (const message of messages) {
-    const key = mailedKey(message)
+    const key = mailedPassword(message)
     assert.equal(message.redirect, 'manual')
-    assert.match(message.body.subject, /sign-in key/i)
+    assert.match(message.body.subject, /temporary TAGS password/i)
     assert.equal(message.url, 'https://api.resend.com/emails')
-    assert.match(message.body.text, /https:\/\/telanganastl\.org\/#admin/)
+    assert.match(message.body.text, /https:\/\/telanganastl\.org\/#admin\/setup/)
     assert(
       !message.body.text
         .split('\n')
@@ -1560,7 +1766,7 @@ test('staff keys go only to the sign-in inbox and never into admin responses, UR
   assert.equal(db.prepare('SELECT COUNT(*) n FROM membership_emails').get().n, 0)
 })
 
-test('missing or rejected email never creates a sign-in or invalidates the working key', async (t) => {
+test('missing or rejected email never creates a sign-in or invalidates the working password', async (t) => {
   const { signInAs, call, login, env, db, session } = setup()
   const body = { ...staff, permissions: { events: ['READ'] } }
   await login()
@@ -1574,7 +1780,7 @@ test('missing or rejected email never creates a sign-in or invalidates the worki
   await call('admin/access', 'POST', body, 502)
   assert.equal(db.prepare('SELECT count(*) n FROM users').get().n, 1)
   await call('admin/access', 'POST', body, 201)
-  const key = mailedKey(messages[1])
+  const key = await activate(call, messages[1])
   await signInAs({ email: staff.email, key })
   const previous = session()
   await login()
@@ -1590,7 +1796,7 @@ test('missing or rejected email never creates a sign-in or invalidates the worki
   await signInAs({ email: staff.email, key })
 })
 
-test('an account change while a replacement email is in flight keeps the new key inactive', async (t) => {
+test('an account change while a replacement email is in flight keeps the new temporary password inactive', async (t) => {
   const { signInAs, call, login, env, db } = setup()
   const messages = captureEmail(t, env, (n) => {
     if (n === 2) db.exec('UPDATE staff_access SET revision=revision+1 WHERE user_id=2')
@@ -1600,8 +1806,8 @@ test('an account change while a replacement email is in flight keeps the new key
   await call('admin/access', 'POST', { ...staff, permissions: { events: ['READ'] } }, 201)
   await call('admin/access/2/key', 'POST', { revision: 1 }, 409)
   assert.equal((await call('admin/access')).accounts[0].revision, 2)
-  await signInAs({ email: staff.email, key: mailedKey(messages[1]) }, 401)
-  await signInAs({ email: staff.email, key: mailedKey(messages[0]) })
+  await signInAs({ email: staff.email, key: mailedPassword(messages[1]) }, 401)
+  assert.deepEqual(await signInAs({ email: staff.email, key: mailedPassword(messages[0]) }), { mustChangePassword: true })
 })
 
 test('login requires a fresh browser challenge, rejects plaintext and never publishes the private key', async () => {
@@ -1678,4 +1884,263 @@ test('public TAGS pages redirect to HTTPS while local previews still load over H
     const page = await worker.fetch(new Request(url), env)
     assert.equal(await page.text(), 'TAGS home')
   }
+})
+
+test('migration promotes only the verified TAGS login and keeps other Admin accounts manageable', () => {
+  const db = new DatabaseSync(':memory:')
+  const file = '0016_super_admin.sql'
+  for (const name of readdirSync('database/migrations').sort().filter((name) => name < file))
+    db.exec(readFileSync('database/migrations/' + name, 'utf8'))
+  db.exec(`INSERT INTO users(first_name,last_name,email) VALUES
+    ('Shared','Sign-in','contact@example.org'),('Other','Admin','tags.stl@gmail.com');
+    INSERT INTO user_accounts(user_id,login_email,verified_at,password_hash) VALUES
+    (1,'TAGS.STL@gmail.com',unixepoch(),'existing'),(2,'admin@example.org',unixepoch(),'different');
+    INSERT INTO user_roles SELECT users.id,roles.id FROM roles,users WHERE name='Admin';
+    INSERT INTO login_sessions(user_id,token_hash,idle_timeout_seconds,expires_at)
+      VALUES (1,randomblob(32),1800,unixepoch()+1800);`)
+  db.exec(readFileSync('database/migrations/' + file, 'utf8'))
+  assert.deepEqual(
+    db.prepare("SELECT user_id FROM user_roles JOIN roles ON role_id=id WHERE name='Super-Admin'").all().map(r => r.user_id),
+    [1],
+  )
+  assert.equal(db.prepare('SELECT end_reason FROM login_sessions').get().end_reason, 'revoked')
+  assert.equal(db.prepare('SELECT password_hash FROM user_accounts WHERE user_id=1').get().password_hash, 'existing')
+  assert.equal(db.prepare('SELECT permissions FROM staff_access WHERE user_id=2').get().permissions, '{}')
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
+})
+
+test('Super-Admin can grant and remove Admin without losing prior grants or retaining old sessions', async (t) => {
+  const permissions = { events: ['READ'] }
+  const { call, signIn, login, session, account } = await limited(t, permissions)
+  const path = 'admin/access/' + account.id
+  assert.equal((await call('admin/dashboard')).isSuperAdmin, true)
+  await call('admin/access/1/role', 'PUT', { isAdmin: false, revision: 1 }, 409)
+  await call('admin/access/1', 'DELETE', { revision: 1 }, 409)
+  await call(path + '/role', 'PUT', { role: 'Super-Admin', revision: 1 }, 400)
+  await signIn()
+  const staffSession = session()
+  await call(path + '/role', 'PUT', { isAdmin: true, revision: 1 }, 403)
+  await login()
+  await call(path + '/role', 'PUT', { isAdmin: true, revision: 1 })
+  await call('admin/dashboard', 'GET', undefined, 401, staffSession)
+  const [promoted] = (await call('admin/access')).accounts
+  assert.equal(promoted.isAdmin, true)
+  assert.equal(promoted.revision, 2)
+  await call(path + '/role', 'PUT', { isAdmin: false, revision: 1 }, 409)
+  await call(path, 'DELETE', { revision: 1 }, 409)
+  await signIn()
+  const adminSession = session()
+  const admin = await call('admin/dashboard')
+  assert.equal(admin.isAdmin, true)
+  assert.equal(admin.isSuperAdmin, false)
+  assert.deepEqual((await call('admin/access')).accounts, [])
+  await login()
+  await call(path + '/role', 'PUT', { isAdmin: false, revision: 2 })
+  await call('admin/dashboard', 'GET', undefined, 401, adminSession)
+  await signIn()
+  const demoted = await call('admin/dashboard')
+  assert.equal(demoted.isAdmin, false)
+  assert.deepEqual(demoted.permissions, permissions)
+  await call('admin/access', 'GET', undefined, 403)
+})
+
+test('Admin can create staff and edit READ and WRITE but cannot change DELETE, roles or revoke access', async (t) => {
+  const { call, account, signIn, login, messages } = await limited(t, { events: ['READ'] })
+  await call('admin/access/' + account.id + '/role', 'PUT', { isAdmin: true, revision: 1 })
+  await signIn()
+  const extra = { ...staff, email: 'other@example.org' }
+  await call('admin/access', 'POST', { ...extra, permissions: { trustees: ['DELETE'] } }, 403)
+  assert.equal(messages.length, 1)
+  const created = await call('admin/access', 'POST', {
+    ...extra, permissions: { members: ['READ'] }, isAdmin: true, role: 'Super-Admin',
+  }, 201)
+  const path = 'admin/access/' + created.id
+  const permissions = { events: ['WRITE'], members: ['READ', 'WRITE'] }
+  await call(path, 'PUT', { revision: 1, permissions })
+  const [user] = (await call('admin/access')).accounts
+  assert.deepEqual(user.permissions, permissions)
+  assert.equal(user.isAdmin, false)
+  await call(path, 'PUT', { revision: 2, permissions: {} }, 403)
+  await call(path + '/role', 'PUT', { revision: 2, isAdmin: true }, 403)
+  await call(path, 'DELETE', { revision: 2 }, 403)
+  const withDelete = { trustees: ['READ', 'DELETE'] }
+  await call(path, 'PUT', { revision: 2, permissions: withDelete }, 403)
+  await login()
+  await call(path, 'PUT', { revision: 2, permissions: withDelete })
+  await signIn()
+  await call(path, 'PUT', { revision: 3, permissions }, 403)
+  await call(path, 'PUT', { revision: 3, permissions: { trustees: ['WRITE', 'DELETE'] } })
+  assert.deepEqual((await call('admin/access')).accounts[0].permissions.trustees, ['WRITE', 'DELETE'])
+})
+
+test('deleting staff or an Admin retires the key and sessions, preserving history and allowing reinvitation', async (t) => {
+  const permissions = { events: ['READ'] }
+  const { call, signIn, login, session, account, db } = await limited(t, permissions)
+  const path = 'admin/access/' + account.id
+  await call(path + '/role', 'PUT', { isAdmin: true, revision: 1 })
+  await signIn()
+  const before = session()
+  await login()
+  await call(path, 'DELETE', { revision: 2 })
+  await call(path, 'DELETE', { revision: 2 }, 409)
+  assert.deepEqual((await call('admin/access')).accounts, [])
+  await call('admin/dashboard', 'GET', undefined, 401, before)
+  await signIn(401)
+  assert.equal(db.prepare('SELECT count(*) n FROM user_roles WHERE user_id=?').get(account.id).n, 0)
+  assert.equal(db.prepare('SELECT count(*) n FROM login_sessions WHERE user_id=?').get(account.id).n, 1)
+  const next = await call('admin/access', 'POST', { ...staff, permissions }, 201)
+  assert.notEqual(next.id, account.id)
+  await signIn(401)
+  await call('admin/access/' + next.id, 'DELETE', { revision: 1 })
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
+})
+
+test('a temporary password only permits setup, expires and stops working after first use', async (t) => {
+  const { call, login, signInAs, password, env, db } = setup()
+  const messages = captureEmail(t, env)
+  await login()
+  const permissions = { events: ['READ'] }
+  await call('admin/access', 'POST', { ...staff, permissions }, 201)
+  await call('admin/logout', 'POST', {})
+  const key = mailedPassword(messages[0])
+  assert.match(messages[0].body.text, /24 hours/)
+  assert.match(messages[0].body.text, /#admin\/setup/)
+  const credentials = { email: staff.email, key }
+  assert.deepEqual(await signInAs(credentials), { mustChangePassword: true })
+  await call('admin/dashboard', 'GET', undefined, 401)
+  const setupBody = { ...credentials, newPassword: 'abcdef1!' }
+  const hash = db.prepare('SELECT password_hash FROM user_accounts WHERE user_id=2').get().password_hash
+  assert(!hash.includes(key))
+  db.prepare('UPDATE user_accounts SET password_hash=? WHERE user_id=2').run(hash.replace(/:\d+:/, ':1:'))
+  await signInAs(credentials, 401)
+  await password('password/setup', setupBody, 400)
+  db.prepare('UPDATE user_accounts SET password_hash=? WHERE user_id=2').run(hash)
+  await password('password/setup', { ...setupBody, newPassword: 'abcde1!' }, 400)
+  await password('password/setup', { ...setupBody, newPassword: key }, 400)
+  await password('password/setup', setupBody)
+  await password('password/setup', setupBody, 400)
+  await signInAs(credentials, 401)
+  await signInAs({ email: staff.email, key: setupBody.newPassword })
+  assert.deepEqual((await call('admin/dashboard')).permissions, permissions)
+})
+
+test('password changes require the current session and password and end all prior sessions', async (t) => {
+  const { login, call, password, session, key, env, flush, signInAs, db } = setup({ superAdmin: true })
+  const messages = captureEmail(t, env)
+  const next = 'correct new password with spaces 1!'
+  const body = { email: person.email, key, newPassword: next }
+  await password('admin/password', body, 401)
+  await login()
+  const first = session()
+  await login()
+  await call('password/forgot', 'POST', { email: person.email }, 202)
+  await flush()
+  const token = resetToken(messages[0])
+  await password('admin/password', { ...body, key: 'wrong password' }, 400)
+  await password('admin/password', { ...body, newPassword: 'abcdefg!' }, 400)
+  await call('admin/dashboard')
+  await password('admin/password', body)
+  await call('admin/dashboard', 'GET', undefined, 401, first)
+  await call('admin/dashboard', 'GET', undefined, 401)
+  await login(401)
+  await password('password/reset', { key: token, newPassword: 'a different secret 2!' }, 400)
+  await signInAs({ email: person.email, key: next })
+  assert.equal((await call('admin/dashboard')).isSuperAdmin, true)
+  const hash = db.prepare('SELECT password_hash FROM user_accounts').get().password_hash
+  assert.match(hash, /^pbkdf2-sha256-v1:[0-9a-f]{32}:[0-9a-f]{64}$/)
+  assert(!hash.includes(next))
+  await password('admin/password', { ...body, key: next, newPassword: next }, 400)
+  await password('admin/password', { ...body, key: next, newPassword: 'a different secret 2!' })
+  await signInAs({ email: person.email, key: next }, 401)
+})
+
+function resetToken(message) {
+  const link = message.body.text.match(/https?:\/\/[^\s]+\/#admin\/reset\/([a-f0-9]{64})/)
+  assert(link)
+  return link[1]
+}
+
+test('forgot password gives a uniform response and a single-use link scoped to the login address', async (t) => {
+  const { call, db, messages, signIn, password, session, flush, signInAs } = await limited(t, { members: ['READ'] })
+  db.exec("UPDATE users SET email='different@example.org' WHERE id=2")
+  await signIn()
+  const previous = session()
+  const request = (email) => call('password/forgot', 'POST', { email }, 202)
+  const unknown = await request('different@example.org')
+  assert.deepEqual(unknown, { ok: true })
+  assert.deepEqual(await request(staff.email.toUpperCase()), unknown)
+  assert.deepEqual(await request(staff.email), unknown)
+  await flush()
+  assert.equal(messages.length, 2)
+  assert.deepEqual(messages[1].body.to, [staff.email])
+  const token = resetToken(messages[1])
+  assert.equal(messages[1].redirect, 'manual')
+  assert.match(messages[1].body.text, /30 minutes/)
+  const stored = db.prepare('SELECT hex(token_hash) AS hash FROM auth_tokens').get().hash
+  assert.equal(stored.toLowerCase(), createHash('sha256').update(token).digest('hex'))
+  await call('admin/dashboard')
+  const body = { key: token, newPassword: 'abcdef2#' }
+  await password('password/reset', { ...body, key: '0'.repeat(64) }, 400)
+  await password('password/reset', { ...body, newPassword: 'abcdef12' }, 400)
+  await password('password/reset', body)
+  await password('password/reset', body, 400)
+  await call('admin/dashboard', 'GET', undefined, 401, previous)
+  await signIn(401)
+  await signInAs({ email: staff.email, key: body.newPassword })
+  assert.deepEqual((await call('admin/dashboard')).permissions, { members: ['READ'] })
+})
+
+test('expired links and suspended accounts cannot reset a password', async (t) => {
+  const { call, db, password, env, flush, login } = setup()
+  const messages = captureEmail(t, env)
+  const email = person.email
+  const body = { key: randomBytes(32).toString('hex'), newPassword: 'a different passphrase 3!' }
+  db.prepare(`INSERT INTO auth_tokens(user_id,purpose,token_hash,issued_at,expires_at)
+    VALUES (1,'reset_password',?,unixepoch()-2000,unixepoch()-1)`).run(createHash('sha256').update(body.key).digest())
+  await password('password/reset', body, 400)
+  await call('password/forgot', 'POST', { email }, 202)
+  await flush()
+  db.exec('UPDATE user_accounts SET disabled_at=unixepoch()')
+  await password('password/reset', { ...body, key: resetToken(messages[0]) }, 400)
+  await call('password/forgot', 'POST', { email }, 202)
+  await flush()
+  assert.equal(messages.length, 1)
+  db.exec('UPDATE user_accounts SET disabled_at=NULL')
+  await login()
+})
+
+test('password forms require same-origin encrypted submissions and local emails use the local portal', async (t) => {
+  const { call, login, env, flush } = setup()
+  const email = person.email
+  await call('password/forgot', 'POST', { email }, 503)
+  const messages = captureEmail(t, env)
+  env.LOCAL_LOGIN = '1'
+  await call('password/forgot', 'POST', { email }, 403, { Origin: 'https://example.org' })
+  await call('password/forgot', 'POST', { email }, 202)
+  await flush()
+  await login()
+  await call('admin/access', 'POST', { ...staff, permissions: { members: ['READ'] } }, 201)
+  for (const message of messages) assert.match(message.body.text, /http:\/\/localhost:8787\/#admin\//)
+  for (const path of ['password/setup', 'password/reset', 'admin/password'])
+    await call(path, 'POST', { email, key: 'plaintext', newPassword: 'another long password 4@' }, 400)
+})
+
+test('staff can change their own password but a session cannot change another login', async (t) => {
+  const { signIn, login, signInAs, password, key, call, staffPassword } = await limited(t, { events: ['READ'] })
+  await signIn()
+  const next = 'abcdef3@'
+  await password('admin/password', { email: person.email, key, newPassword: next }, 400)
+  await password('admin/password', { email: staff.email, key: staffPassword, newPassword: next })
+  await call('admin/dashboard', 'GET', undefined, 401)
+  await signIn(401)
+  await signInAs({ email: staff.email, key: next })
+  assert.deepEqual((await call('admin/dashboard')).permissions, { events: ['READ'] })
+  await login()
+})
+
+test('new passwords need eight characters, a digit and a symbol or punctuation mark', () => {
+  for (const valid of ['abcdef1!', 'a b c 2#', 'abcdef3_', '1234567@'])
+    assert.equal(passwordError(valid), undefined)
+  for (const invalid of ['abcde1!', 'abcdefg!', 'abcdef12', 'abcdef 1', 'abcdefé1', 'a'.repeat(127) + '1!'])
+    assert.ok(passwordError(invalid))
 })

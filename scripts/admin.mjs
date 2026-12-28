@@ -4,7 +4,7 @@ import { writeFileSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-// Operator-only provisioning. No HTTP endpoint can enroll an administrator.
+// Operator provisioning. Only this tool can create a new Super-Admin sign-in.
 // Only a digest ever crosses the Wrangler command line.
 const [target, action, input] = process.argv.slice(2)
 const email = input?.toLowerCase()
@@ -29,7 +29,7 @@ const where = `login_email='${email}'`
 const existing = sql(`SELECT user_id FROM user_accounts WHERE ${where}`)
 if (action === 'create' && existing.length) throw Error('Account exists. Use rotate to replace the key.')
 if (action !== 'create' && !existing.length) throw Error('Account does not exist.')
-const admin = `user_id IN (SELECT user_id FROM user_roles JOIN roles ON role_id=roles.id WHERE name='Admin')`
+const admin = `user_id IN (SELECT user_id FROM user_roles JOIN roles ON role_id=roles.id WHERE name IN ('Admin','Super-Admin'))`
 if (action === 'disable') {
   if (
     !sql(`UPDATE user_accounts SET disabled_at=unixepoch() WHERE ${where} AND ${admin} RETURNING user_id`)
@@ -51,7 +51,7 @@ if (action === 'disable') {
          VALUES (last_insert_rowid(),'${email}',unixepoch(),'${digest}');
        INSERT INTO user_roles(user_id,role_id)
          SELECT user_id,roles.id FROM user_accounts,roles
-         WHERE ${where} AND password_hash='${digest}' AND roles.name='Admin';`
+         WHERE ${where} AND password_hash='${digest}' AND roles.name='${email === 'tags.stl@gmail.com' ? 'Super-Admin' : 'Admin'}';`
       : `UPDATE user_accounts SET password_hash='${digest}',disabled_at=NULL
        WHERE ${where} AND ${admin};`
   sql(statement)

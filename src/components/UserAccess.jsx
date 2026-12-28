@@ -4,7 +4,9 @@ import { actions, features, allowed } from '../content/permissions'
 import { Portrait } from './Team'
 import { api } from '../api'
 
-function GrantTable({ value, change, busy }) {
+function GrantTable({ value, change, busy, isSuperAdmin }) {
+  const columns = isSuperAdmin ? actions : ['READ', 'WRITE']
+
   function toggle(feature, action) {
     const next = { ...value }
     const selected = actions.filter((a) => allowed(value, feature, a) !== (a === action))
@@ -19,7 +21,7 @@ function GrantTable({ value, change, busy }) {
         <thead>
           <tr>
             <th scope="col">Feature</th>
-            {actions.map((a) => (
+            {columns.map((a) => (
               <th scope="col" key={a}>
                 {a}
               </th>
@@ -30,7 +32,7 @@ function GrantTable({ value, change, busy }) {
           {Object.entries(features).map(([feature, label]) => (
             <tr key={feature}>
               <th scope="row">{label}</th>
-              {actions.map((a) => (
+              {columns.map((a) => (
                 <td key={a}>
                   <input
                     type="checkbox"
@@ -46,11 +48,14 @@ function GrantTable({ value, change, busy }) {
         </tbody>
       </table>
       <p className="access-hint">
-        Select all three for full access to a feature. Leave a row blank for no access. WRITE alone keeps
-        private lists hidden.
+        {isSuperAdmin
+          ? 'Select all three for full access to a feature.'
+          : 'You can change READ and WRITE. Other permissions stay unchanged.'}{' '}
+        WRITE alone keeps private lists hidden.
       </p>
       <p className="access-hint">
-        Signups currently support READ only. DELETE applies to trustees, photos and committee seats.
+        Signups currently support READ only.
+        {isSuperAdmin && ' DELETE applies to trustees, photos and committee seats.'}
       </p>
       <details className="access-help">
         <summary>What can each permission do?</summary>
@@ -58,10 +63,12 @@ function GrantTable({ value, change, busy }) {
           READ shows records. WRITE allows changes, such as adding events, reviewing a known application or
           assigning officers. Viewing existing records to edit them requires READ too.
         </p>
-        <p>
-          DELETE allows removing trustees, photos and committee assignments. Removing an officer from Trustees
-          also requires committee DELETE.
-        </p>
+        {isSuperAdmin && (
+          <p>
+            DELETE allows removing trustees, photos and committee assignments. Removing an officer from Trustees
+            also requires committee DELETE.
+          </p>
+        )}
         <p>
           RSVPs, Volunteers and Contributions currently have viewing tools only. Permissions apply only where
           an action exists. Public forms stay open to everyone.
@@ -124,9 +131,9 @@ function AccountPortrait({ account, trustees, save, busy }) {
   )
 }
 
-export default function UserAccess({ save, busy, version, onExpired, trustees, emailConfigured }) {
-  // Wrangler can rewrite the Worker host to the production domain in a local preview.
-  const localPreview = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+export default function UserAccess({
+  save, busy, version, onExpired, trustees, emailConfigured, isSuperAdmin,
+}) {
   const [accounts, setAccounts] = useState(null)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(null)
@@ -151,11 +158,14 @@ export default function UserAccess({ save, busy, version, onExpired, trustees, e
     setGrants(account.permissions || {})
     setEditing(account)
   }
+  const hasGrants = Object.keys(grants).length > 0
+  const revoking = editing?.id && !hasGrants && isSuperAdmin
   function submit(e) {
     e.preventDefault()
+    if (!hasGrants && !revoking) return
     if (editing.id) {
       if (
-        !Object.keys(grants).length &&
+        revoking &&
         !confirm('Revoke all access for ' + editing.email + ' and end their sessions?')
       )
         return
@@ -172,7 +182,7 @@ export default function UserAccess({ save, busy, version, onExpired, trustees, e
       save(
         'access',
         'POST',
-        { ...body, permissions: grants, localPreview },
+        { ...body, permissions: grants },
         `Account created. Sign-in email accepted for delivery to ${body.email.trim()}.`,
         () => setEditing(null),
       )
@@ -181,14 +191,39 @@ export default function UserAccess({ save, busy, version, onExpired, trustees, e
   function rotate(account) {
     if (
       confirm(
-        `Email a new sign-in key to ${account.email}? Once the email provider accepts the message, the old key and existing sessions will stop working.`,
+        `Email a temporary password to ${account.email}? Once the email provider accepts the message, the old password and existing sessions will stop working.`,
       )
     )
       save(
         'access/' + account.id + '/key',
         'POST',
-        { revision: account.revision, localPreview },
-        `Key replaced. Sign-in email accepted for delivery to ${account.email}.`,
+        { revision: account.revision },
+        `Temporary password email accepted for delivery to ${account.email}.`,
+      )
+  }
+  function toggleAdmin(account) {
+    const effect = account.isAdmin
+      ? Object.keys(account.permissions).length
+        ? 'Their previous staff permissions will apply.'
+        : 'They have no staff permissions and will lose sign-in access.'
+      : 'They will have full access to other dashboard tools and can manage staff READ and WRITE permissions.'
+    const action = account.isAdmin ? 'Remove Admin from' : 'Grant Admin to'
+    if (!confirm(`${action} ${account.email}? ${effect} Their current sessions will end.`)) return
+    save(
+      'access/' + account.id + '/role',
+      'PUT',
+      { isAdmin: !account.isAdmin, revision: account.revision },
+      `Admin role ${account.isAdmin ? 'removed from' : 'granted to'} ${account.email}.`,
+    )
+  }
+  function remove(account) {
+    const message = `Delete the sign-in for ${account.email}? Their password and sessions will stop working. Existing records will be kept.`
+    if (confirm(message))
+      save(
+        'access/' + account.id,
+        'DELETE',
+        { revision: account.revision },
+        `Deleted sign-in for ${account.email}.`,
       )
   }
   if (editing)
@@ -201,7 +236,7 @@ export default function UserAccess({ save, busy, version, onExpired, trustees, e
           </p>
         ) : (
           <p>
-            Verify the person’s identity and email. TAGS will send the sign-in key directly to this address.
+            Verify the person’s identity and email. TAGS will send a temporary password and setup link directly to this address.
           </p>
         )}
         <form onSubmit={submit}>
@@ -239,7 +274,7 @@ export default function UserAccess({ save, busy, version, onExpired, trustees, e
               </label>
             </div>
           )}
-          <GrantTable value={grants} change={setGrants} busy={busy} />
+          <GrantTable value={grants} change={setGrants} busy={busy} isSuperAdmin={isSuperAdmin} />
           <div className="record-actions">
             <button
               type="button"
@@ -251,13 +286,13 @@ export default function UserAccess({ save, busy, version, onExpired, trustees, e
             </button>
             <button
               className="button button-green"
-              disabled={busy || (!editing.id && (!emailConfigured || !Object.keys(grants).length))}
+              disabled={busy || (!editing.id && !emailConfigured) || (!hasGrants && !revoking)}
             >
               {editing.id
-                ? Object.keys(grants).length
-                  ? 'Save access'
-                  : 'Revoke access'
-                : 'Create sign-in and email key'}
+                ? revoking
+                  ? 'Revoke access'
+                  : 'Save access'
+                : 'Create user and email temporary password'}
             </button>
           </div>
         </form>
@@ -274,13 +309,15 @@ export default function UserAccess({ save, busy, version, onExpired, trustees, e
       </div>
       {!emailConfigured && (
         <p role="alert" className="problem">
-          Sign-in emails are paused. Configure Resend to create sign-ins or replace keys. You can still manage
+          Sign-in emails are paused. Configure Resend to create sign-ins or send temporary passwords. You can still manage
           existing permissions.
         </p>
       )}
       <p className="admin-access">
-        <ShieldCheck size={19} /> Admins have full access to every feature. Only admins can create sign-ins or
-        change permissions.
+        <ShieldCheck size={19} />
+        {isSuperAdmin
+          ? 'You can manage all staff permissions, grant or remove the Admin role, and delete sign-ins.'
+          : 'You can add staff and manage READ and WRITE. Only a Super-Admin can change DELETE permissions, revoke access, delete users or manage Admin roles.'}
       </p>
       {error ? (
         <p role="alert" className="problem">
@@ -298,7 +335,9 @@ export default function UserAccess({ save, busy, version, onExpired, trustees, e
                 {account.firstName} {account.lastName}
               </strong>
               <p>{account.email}</p>
-              {!Object.keys(account.permissions).length ? (
+              {account.isAdmin ? (
+                <p>Admin · Manages staff READ and WRITE permissions</p>
+              ) : !Object.keys(account.permissions).length ? (
                 <p>Access revoked</p>
               ) : (
                 Object.entries(account.permissions).map(([feature, granted]) => (
@@ -307,25 +346,41 @@ export default function UserAccess({ save, busy, version, onExpired, trustees, e
                   </p>
                 ))
               )}
-              <AccountPortrait
-                key={account.trusteeId}
-                account={account}
-                trustees={trustees}
-                save={save}
-                busy={busy}
-              />
+              {!account.isAdmin && (
+                <AccountPortrait
+                  key={account.trusteeId}
+                  account={account}
+                  trustees={trustees}
+                  save={save}
+                  busy={busy}
+                />
+              )}
             </div>
             <div className="record-actions">
-              <button className="button secondary" disabled={busy} onClick={() => edit(account)}>
-                Edit access
-              </button>
-              <button
-                className="text-link"
-                disabled={busy || !emailConfigured}
-                onClick={() => rotate(account)}
-              >
-                Email replacement key
-              </button>
+              {!account.isAdmin && (
+                <>
+                  <button className="button secondary" disabled={busy} onClick={() => edit(account)}>
+                    Edit access
+                  </button>
+                  <button
+                    className="text-link"
+                    disabled={busy || !emailConfigured}
+                    onClick={() => rotate(account)}
+                  >
+                    Email temporary password
+                  </button>
+                </>
+              )}
+              {isSuperAdmin && (
+                <>
+                  <button className="button secondary" disabled={busy} onClick={() => toggleAdmin(account)}>
+                    {account.isAdmin ? 'Remove Admin' : 'Grant Admin'}
+                  </button>
+                  <button className="text-link delete-user" disabled={busy} onClick={() => remove(account)}>
+                    Delete user
+                  </button>
+                </>
+              )}
             </div>
           </article>
         ))

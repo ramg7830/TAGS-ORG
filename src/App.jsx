@@ -10,13 +10,24 @@ import { CreditsDialog, PhotoViewer } from './components/Dialogs'
 import Footer from './components/Footer'
 import Registration from './components/Registration'
 import Admin from './components/Admin'
+import { formKind } from './content/forms'
 import { api } from './api'
 
 const content = getSiteContent()
+const kind = formKind(location.pathname)
+const selected = new URLSearchParams(location.search).get('event')
+
+function adminRoute(id = 0) {
+  const hash = location.hash
+  if (hash === '#admin') return { id, mode: 'login' }
+  if (hash === '#admin/setup') return { id, mode: 'setup' }
+  if (hash.startsWith('#admin/reset/')) return { id, mode: 'reset', token: hash.slice('#admin/reset/'.length) }
+  return null
+}
 
 export default function App() {
   const [dialog, setDialog] = useState(null)
-  const [admin, setAdmin] = useState(location.hash === '#admin')
+  const [admin, setAdmin] = useState(adminRoute)
   const [live, setLive] = useState(null)
   const [offline, setOffline] = useState(false)
   const { organization, slides, festivals, culture, gallery, membership, images } = content
@@ -24,12 +35,11 @@ export default function App() {
   // Only show the current public roster, including after a trustee is removed.
   const trustees = live?.trustees ?? []
   const committee = live?.committee ?? []
-  const openForm = (kind, selected) => setDialog({ kind, selected })
 
   useEffect(() => {
-    const change = () => {
+    const change = (event) => {
       setDialog(null)
-      setAdmin(location.hash === '#admin')
+      setAdmin(adminRoute(event.timeStamp))
     }
     window.addEventListener('hashchange', change)
     return () => window.removeEventListener('hashchange', change)
@@ -37,6 +47,7 @@ export default function App() {
 
   useEffect(() => {
     if (admin) {
+      if (admin.mode !== 'login') history.replaceState(null, '', '#admin')
       setLive(null)
       return
     }
@@ -65,7 +76,26 @@ export default function App() {
     }
   }, [admin, Boolean(live)])
 
-  if (admin) return <Admin organization={organization} />
+  if (admin)
+    return (
+      <Admin
+        key={admin.id}
+        organization={organization}
+        entry={admin}
+        clearEntry={() => setAdmin({ id: admin.id, mode: 'login' })}
+      />
+    )
+  if (kind)
+    return (
+      <Registration
+        kind={kind}
+        selected={selected}
+        events={events}
+        organization={organization}
+        loading={!live && !offline}
+        offline={offline}
+      />
+    )
   return (
     <>
       <a className="skip" href="#home">
@@ -77,22 +107,17 @@ export default function App() {
         <Welcome organization={organization} />
         <Festivals items={festivals} />
         <Culture items={culture} />
-        <Events offline={offline} openForm={openForm} events={events} email={organization.email} />
+        <Events offline={offline} events={events} email={organization.email} />
         <Gallery photos={gallery} onView={view} />
         <Team committee={committee} trustees={trustees} email={organization.email} />
-        <Membership openForm={openForm} membership={membership} email={organization.email} />
+        <Membership membership={membership} email={organization.email} />
       </main>
       <Footer organization={organization} onCredits={() => setDialog({ credits: true })} />
-      {dialog?.kind ? (
-        <Registration {...dialog} email={organization.email} events={events} onDismiss={dismiss} />
+      {dialog && (dialog.credits ? (
+        <CreditsDialog photos={images} onDismiss={dismiss} />
       ) : (
-        dialog &&
-        (dialog.credits ? (
-          <CreditsDialog photos={images} onDismiss={dismiss} />
-        ) : (
-          <PhotoViewer {...dialog} onDismiss={dismiss} />
-        ))
-      )}
+        <PhotoViewer {...dialog} onDismiss={dismiss} />
+      ))}
     </>
   )
 }

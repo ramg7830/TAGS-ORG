@@ -3,6 +3,7 @@ import { servePortrait, savePortrait } from './portraits.js'
 import { forget, remember, sessionHash } from './autofill.js'
 import { lookup, reissue } from './members.js'
 import { issueChallenge } from './login-challenge.js'
+import { sendReset, updatePassword } from './passwords.js'
 import { login, authorize } from './auth.js'
 import {
   addTrustee,
@@ -20,12 +21,14 @@ import {
   createAccount,
   listAccounts,
   changeAccount,
+  setAdminRole,
+  deleteAccount,
   replaceKey,
   linkPortrait,
   enforce,
 } from './access.js'
 import { allowed, rosterFeatures } from '../src/content/permissions.js'
-import { digest, Problem, json, numberOf, requireThat } from './common.js'
+import { emailOf, Problem, json, numberOf, requireThat } from './common.js'
 
 async function readBody(request, url, maxBytes = 16384) {
   requireThat(
@@ -77,16 +80,28 @@ async function api(request, env, url, ctx) {
   if (method === 'GET' && picture) return servePortrait(db, picture[1], numberOf(picture[2]))
   if (route === 'GET /api/community') return json(await catalog(db))
 
-  if (method === 'POST' && !path.startsWith('/api/admin/')) {
+  const changePassword = route === 'POST /api/admin/password'
+  if (method === 'POST' && (!path.startsWith('/api/admin/') || changePassword)) {
     const challenge = path === '/api/login/challenge'
     const signin = path === '/api/login' || challenge
-    const limiter = signin ? env.SIGNINS : path === '/api/member-lookup' ? env.LOOKUPS : env.SUBMISSIONS
+    const password = changePassword || path.startsWith('/api/password/')
+    const limiter = signin || password ? env.SIGNINS : path === '/api/member-lookup' ? env.LOOKUPS : env.SUBMISSIONS
     const ip = request.headers.get('CF-Connecting-IP') || 'local'
     const { success } = await limiter.limit({ key: challenge ? 'challenge:' + ip : ip })
     requireThat(success, 'Too many attempts. Please wait a minute and try again.', 429)
     const body = await readBody(request, url)
     if (challenge) return issueChallenge(env)
     if (signin) return login(request, env, body)
+    if (path === '/api/password/forgot') {
+      requireThat(env.RESEND_API_KEY, 'Password reset email is unavailable. Contact TAGS.', 503)
+      const email = emailOf(body.email)
+      ctx.waitUntil(sendReset(env, email).catch(() => console.error('Password reset email failed')))
+      return json({ ok: true }, 202)
+    }
+    if (changePassword || path === '/api/password/setup' || path === '/api/password/reset') {
+      const current = changePassword ? await authorize(request, db, false) : null
+      return updatePassword(request, env, body, path.slice('/api/'.length), current)
+    }
     const session = await sessionHash(request)
     if (path === '/api/member-forget') return json({ ok: true }, 200, await forget(db, session))
     if (path === '/api/member-lookup') {
@@ -106,16 +121,7 @@ async function api(request, env, url, ctx) {
         notify(ctx, env, membershipId)
         result.emailQueued = true
       }
-      let autofillCookie
-      if (result?.memberId) {
-        // An optional convenience must never turn a committed registration into a failure.
-        try {
-          autofillCookie = await remember(db, session, await digest(result.memberId.split('.')[1]))
-        } catch {
-          console.warn('Could not start the registration autofill session')
-        }
-      }
-      return json({ ok: true, ...result }, 202, autofillCookie)
+      return json({ ok: true, ...result }, 202)
     }
   }
   if (path.startsWith('/api/admin/')) {
@@ -131,17 +137,26 @@ async function api(request, env, url, ctx) {
     const rosterKeys = rosterFeatures.filter((key) => can(key))
     const canAssign = can('committee', 'WRITE')
     const canVacate = can('committee', 'DELETE')
-    const account = /^\/api\/admin\/access\/(\d+)(\/key|\/photo)?$/.exec(path)
+    const account = /^\/api\/admin\/access\/(\d+)(\/key|\/photo|\/role)?$/.exec(path)
     if (path === '/api/admin/access' || account) {
       requireThat(access.isAdmin, 'Only administrators manage user access.', 403)
-      if (!account && method === 'GET') return json(await listAccounts(db))
-      if (!account && method === 'POST') return json(await createAccount(env, body, session.user_id), 201)
+      const { isSuperAdmin } = access
+      if (account && (account[2] === '/role' || method === 'DELETE')) {
+        requireThat(isSuperAdmin, 'Only a Super-Admin can manage Admin roles or delete users.', 403)
+        if (account[2] === '/role' && method === 'PUT')
+          return json(await setAdminRole(db, numberOf(account[1]), body))
+        if (!account[2] && method === 'DELETE')
+          return json(await deleteAccount(db, numberOf(account[1]), body))
+      }
+      if (!account && method === 'GET') return json(await listAccounts(db, isSuperAdmin))
+      if (!account && method === 'POST')
+        return json(await createAccount(env, body, session.user_id, isSuperAdmin), 201)
       if (account?.[2] === '/photo' && method === 'PUT')
         return json(await linkPortrait(db, numberOf(account[1]), body))
       if (account?.[2] === '/key' && method === 'POST')
         return json(await replaceKey(env, numberOf(account[1]), body, session.user_id))
       if (account && !account[2] && method === 'PUT')
-        return json(await changeAccount(db, numberOf(account[1]), body, session.user_id))
+        return json(await changeAccount(db, numberOf(account[1]), body, session.user_id, isSuperAdmin))
       throw new Problem(404, 'Unknown endpoint.')
     }
     if (route === 'GET /api/admin/dashboard') {

@@ -215,14 +215,19 @@ export async function membershipList(db) {
         WHEN q.accepted_at IS NOT NULL THEN 'accepted'
         WHEN q.next_attempt_at IS NULL OR q.created_at<=unixepoch()-? THEN 'failed'
         WHEN q.next_attempt_at<=unixepoch() THEN 'queued' ELSE 'processing' END)
-        FROM membership_emails q WHERE q.membership_id=m.id) AS emails,
+        FROM membership_emails q WHERE q.membership_id=m.id AND q.kind<>'approval') AS emails,
       m.status, m.comments, m.approval_reason AS approvalReason, m.decline_reason AS declineReason,
       u.first_name AS firstName,u.last_name AS lastName,u.email,u.phone,
       c.member_ref AS memberRef, m.payment_transaction_id AS transactionId,
+      m.payment_method AS paymentMethod, m.cash_event AS cashEvent,
+      p.transaction_id AS cashReceipt, p.amount_cents AS cashAmountCents, p.status AS cashStatus,
+      receiver.first_name || ' ' || receiver.last_name AS receivedBy, m.reviewed_at AS reviewedAt,
       a.street1,a.street2,a.city,a.county,a.state,a.zip,a.country
     FROM memberships m JOIN users u ON m.user_id=u.id
     LEFT JOIN addresses a ON a.id=m.address_id
-    LEFT JOIN member_cards c ON c.user_id=u.id
+    LEFT JOIN member_cards c ON c.user_id=u.id AND m.status='approved'
+    LEFT JOIN membership_payments p ON p.membership_id=m.id AND p.payment_type='cash' AND p.received_by IS NOT NULL
+    LEFT JOIN users receiver ON receiver.id=p.received_by
     ORDER BY m.status='pending' DESC, m.id DESC LIMIT 200`,
       retryWindow,
     ).all()
@@ -234,22 +239,57 @@ export async function membershipList(db) {
   }))
 }
 
-export async function review(db, id, { status, declineReason }, adminId) {
+function memberInitials(first, last) {
+  return [first, last].map((name) => {
+    const letter = name.normalize('NFC').match(/\p{L}/u)?.[0]
+    requireThat(letter, 'Please include a letter in both first and last names.')
+    return Array.from(letter.toUpperCase())[0]
+  }).join('')
+}
+
+export async function review(db, id, { status, declineReason, cashReceived = false }, adminId) {
   requireThat(['approved', 'cancelled'].includes(status), 'Invalid decision.')
   const declining = status === 'cancelled'
   if (declining)
     requireThat(validDeclineReason(declineReason), 'Enter a decline reason of up to 500 characters.')
-  const changed = await query(
-    db,
-    `UPDATE memberships SET status=?,reviewed_by=?,approval_reason=?,decline_reason=?,reviewed_at=unixepoch()
-    WHERE id=? AND status='pending' RETURNING id`,
-    status,
-    adminId,
-    declining ? null : approvalReason,
-    declining ? declineReason.trim() : null,
-    id,
-  ).first()
-  requireThat(changed, 'This application is no longer pending. Refresh the list.', 409)
+  const stale = 'This application is no longer pending. Refresh the list.'
+  let initials = null
+  if (!declining) {
+    const applicant = await query(
+      db,
+      `SELECT first_name,last_name,m.payment_method FROM users u JOIN memberships m ON m.user_id=u.id
+       WHERE m.id=? AND m.status='pending'`,
+      id,
+    ).first()
+    requireThat(applicant, stale, 409)
+    requireThat(
+      cashReceived === (applicant.payment_method === 'cash'),
+      'Check the payment method and confirm receipt of the correct payment before approving.',
+      409,
+    )
+    initials = memberInitials(applicant.first_name, applicant.last_name)
+  }
+  try {
+    const changed = await query(
+      db,
+      `UPDATE memberships SET status=?,reviewed_by=?,approval_reason=?,decline_reason=?,
+        member_initials=?,reviewed_at=unixepoch()
+      WHERE id=? AND status='pending' RETURNING id`,
+      status,
+      adminId,
+      declining ? null : approvalReason,
+      declining ? declineReason.trim() : null,
+      initials,
+      id,
+    ).first()
+    requireThat(changed, stale, 409)
+  } catch (error) {
+    if (error.message.includes('Payment already recorded'))
+      requireThat(false, 'Payment already recorded. Review the payment before approving.', 409)
+    if (error.message.includes('Member number limit reached'))
+      requireThat(false, 'All four-digit member numbers for this year have been issued.', 409)
+    throw error
+  }
 }
 
 export async function roster(db, id, keys) {
@@ -304,6 +344,7 @@ export async function submit(db, kind, body, session) {
   } else {
     const first = field(body.firstName, 'first name', 60)
     const last = field(body.lastName, 'last name', 60)
+    if (kind === 'memberships') memberInitials(first, last)
     const email = emailOf(body.email)
     const phone = field(body.phone, 'phone', 25).replace(/[\s().+-]/g, '')
     requireThat(/^\d{7,15}$/.test(phone), 'Enter a valid phone number with an area code.')

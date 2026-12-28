@@ -1,5 +1,5 @@
 import { organization } from '../src/content/organization.js'
-import { plans } from '../src/content/membership.js'
+import { formatDues, plans, receiptTime } from '../src/content/membership.js'
 import { emailOf, query } from './common.js'
 
 const sender = 'TAGS Membership <membership@telanganastl.org>'
@@ -7,8 +7,9 @@ export const retryWindow = 23 * 3600
 
 function message(row) {
   const plan = plans[row.plan] || 'Life membership'
+  const cash = row.payment_method === 'cash'
   const membership = `${row.year} ${plan}`
-  const reference = row.member_ref ? `\nMember ID: ${row.member_ref}` : ''
+  const reference = row.kind === 'confirmation' && row.member_ref ? `\nMember ID: ${row.member_ref}` : ''
   const approval = row.approval_reason ? `\nApproval reason: ${row.approval_reason}` : ''
   const contact = organization.email
   const signature = `\n\n${organization.name}\n${contact}`
@@ -18,29 +19,25 @@ function message(row) {
       ...base,
       to: [contact],
       subject: `New TAGS membership application for ${row.year}`,
-      text: `A new ${membership} application was submitted.${reference}\n\nSign in and open Members to review the application and verify the Zelle payment.\nhttps://telanganastl.org/#admin`,
+      text: `A new ${membership} application was submitted.\n\nSign in and open Members to review the application and verify the ${cash ? 'cash' : 'Zelle'} payment.\nhttps://telanganastl.org/#admin`,
     }
   }
-  if (row.kind === 'approval' || row.kind === 'decline_alert') {
-    const declined = row.kind === 'decline_alert'
-    const decision = declined ? 'Declined' : 'Approved'
-    const reviewed = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/Chicago',
-      dateStyle: 'medium',
-      timeStyle: 'long',
-    }).format(new Date(row.created_at * 1000))
+  if (row.kind === 'decline_alert') {
+    const reviewed = receiptTime(row.created_at)
     const name = row.member_name.replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ').trim()
     return {
       ...base,
       to: [contact],
-      subject: `TAGS membership ${decision.toLowerCase()} for ${row.year}${row.member_ref ? ' · ' + row.member_ref : ''}`,
+      subject: `TAGS membership declined for ${row.year}`,
       text: [
-        `${decision} by ${row.reviewer_name} (${row.reviewer_email})`,
-        `${decision} on ${reviewed}`,
+        `Declined by ${row.reviewer_name} (${row.reviewer_email})`,
+        `Declined on ${reviewed}`,
         '',
-        `Member: ${name}${reference}`,
-        `Membership: ${membership}${approval}`,
-        ...(declined ? ['', 'Reason shared with the applicant', row.decline_reason] : []),
+        `Member: ${name}`,
+        `Membership: ${membership}`,
+        '',
+        'Reason shared with the applicant',
+        row.decline_reason,
       ].join('\n'),
     }
   }
@@ -59,18 +56,24 @@ function message(row) {
     }
   }
   if (row.kind === 'confirmation') {
+    const receipt = cash
+      ? `\n\nCash receipt: ${row.cash_receipt}\nAmount received: ${formatDues(row.cash_amount)} USD\nReceived on: ${receiptTime(row.reviewed_at)}`
+      : ''
     return {
       ...base,
       to,
-      subject: `Your ${row.year} TAGS membership is confirmed`,
-      text: `Welcome to TAGS!\n\nYour ${membership} membership has been approved.${reference}${approval}\n\nUse your Member ID when signing up for events, volunteering or making a contribution. We look forward to seeing you!\n\nhttps://telanganastl.org/${signature}`,
+      subject: `Your ${row.year} TAGS membership is confirmed${cash ? ' · Cash receipt' : ''}`,
+      text: `Welcome to TAGS!\n\nYour ${membership} membership has been approved.${reference}${approval}${receipt}\n\nUse your Member ID when signing up for events, volunteering or making a contribution. We look forward to seeing you!\n\nhttps://telanganastl.org/${signature}`,
     }
   }
+  const nextStep = cash
+    ? `If you haven’t paid yet, give ${formatDues(row.amount_due_cents)} to a TAGS representative at the event. We’ll send your cash receipt and membership confirmation after verification.`
+    : 'TAGS reviews your application and payment reference before sending a separate membership confirmation.'
   return {
     ...base,
     to,
     subject: `We received your ${row.year} TAGS membership application`,
-    text: `Thank you for applying to join TAGS!\n\nMembership: ${membership}${reference}\n\nThis email acknowledges your application. TAGS reviews your application and payment reference before sending a separate membership confirmation.\n\nIf you didn’t submit this application, please reply to this email.${signature}`,
+    text: `Thank you for applying to join TAGS!\n\nMembership: ${membership}\n\nThis email acknowledges your application. ${nextStep}\n\nIf you didn’t submit this application, please reply to this email.${signature}`,
   }
 }
 
@@ -143,10 +146,12 @@ export async function deliverMembershipEmails(env, membershipId) {
     `SELECT q.id,q.kind,q.send_key,q.created_at,q.approver_name AS reviewer_name,
     q.approver_email AS reviewer_email,m.approval_reason,m.decline_reason,
     u.first_name || ' ' || u.last_name AS member_name,m.membership_type AS plan,
-    m.membership_year AS year,u.email,c.member_ref
+    m.membership_year AS year,u.email,c.member_ref,m.payment_method,m.amount_due_cents,m.reviewed_at,
+    p.transaction_id AS cash_receipt,p.amount_cents AS cash_amount
     FROM membership_emails q JOIN memberships m ON m.id=q.membership_id
     JOIN users u ON u.id=m.user_id LEFT JOIN member_cards c ON c.user_id=u.id
-    WHERE q.next_attempt_at<=unixepoch() ${membershipId ? 'AND q.membership_id=?' : ''}
+    LEFT JOIN membership_payments p ON p.membership_id=m.id AND p.payment_type='cash' AND p.received_by IS NOT NULL
+    WHERE q.kind<>'approval' AND q.next_attempt_at<=unixepoch() ${membershipId ? 'AND q.membership_id=?' : ''}
     ORDER BY q.next_attempt_at,q.id LIMIT 5`,
     ...(membershipId ? [membershipId] : []),
   ).all()

@@ -1,7 +1,3 @@
-.involvement button {
-  width: 100%;
-  text-align: left;
-}
 .event-actions,
 .record-actions,
 .panel-head,
@@ -30,17 +26,35 @@
   --shadow: 0 14px 42px #5b2e1310;
   overflow-wrap: anywhere;
 }
-.registration {
-  width: min(630px, 94vw);
-  border-top: 5px solid var(--gold);
-}
-.registration .dialog-body {
-  padding: clamp(22px, 5vw, 38px);
-}
-.registration .close {
-  color: var(--wine);
+.form-page {
+  min-height: 100dvh;
+  padding-bottom: 48px;
   background: var(--cream);
+}
+.form-page .header-content {
+  max-width: 1000px;
+}
+.form-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-weight: 650;
+}
+.registration {
+  width: min(700px, 94vw);
+  margin: clamp(18px, 4vw, 48px) auto 0;
+  padding: clamp(18px, 5vw, 40px);
+  background: var(--paper);
   border: 1px solid var(--line);
+  border-top: 5px solid var(--gold);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.registration .receipt {
+  margin: 0;
+  text-align: center;
+  justify-items: center;
 }
 .form-kicker {
   color: var(--forest);
@@ -49,8 +63,8 @@
   letter-spacing: 0.12em;
   font-size: 0.74rem;
 }
-.registration h2 {
-  margin: 8px 28px 0 0;
+.registration h1 {
+  margin-top: 8px;
   font-size: clamp(1.9rem, 5vw, 2.5rem);
 }
 .receipt,
@@ -402,8 +416,8 @@
   .event-actions .button {
     flex: auto;
   }
-  .registration .form-kicker {
-    margin-right: 40px;
+  .form-page .brand-name > span {
+    display: none;
   }
 }
 
@@ -523,12 +537,6 @@
   gap: 12px;
   grid-template-columns: minmax(0, 1fr) minmax(133px, 34%);
 }
-.membership-plan input {
-  background: #f4f7ef;
-  color: var(--forest);
-  font-weight: 700;
-  border-color: #cfdfcf;
-}
 .age-gender {
   grid-template-columns: minmax(70px, 1fr) minmax(0, 2fr);
 }
@@ -598,14 +606,14 @@
   }
 }
 
-.zelle-instructions {
+.payment-instructions {
   padding: 14px 16px;
   border-left: 4px solid var(--gold);
   border-radius: 6px;
   background: #f4f7ef;
   color: var(--ink);
 }
-.zelle-instructions strong {
+.payment-instructions strong {
   color: var(--forest);
   white-space: nowrap;
 }
@@ -858,6 +866,7 @@
 }
 .admin-access svg { flex-shrink: 0; margin-top: 3px; }
 .access-record { overflow-wrap: anywhere; }
+.access-record .delete-user { color: var(--wine); }
 .grants {
   width: 100%;
   margin: 24px 0 12px;

@@ -36,9 +36,11 @@ export async function issueChallenge(env) {
   return json({ publicKey, nonce }, 200, cookie)
 }
 
-export async function openLogin(request, env, body, email) {
+export async function openLogin(request, env, body, email, path = 'login') {
   requireThat(
-    !Object.hasOwn(body, 'key') && typeof body.encryptedKey === 'string',
+    !['key', 'password', 'newPassword', 'token'].some((key) => Object.hasOwn(body, key)) &&
+      typeof body.encryptedKey === 'string' &&
+      (path === 'login' || typeof body.encryptedPassword === 'string'),
     'Refresh the page before signing in.',
     400,
   )
@@ -55,11 +57,16 @@ export async function openLogin(request, env, body, email) {
   ).first()
   requireThat(used, expired, 401)
   const { privateKey } = await keys(env)
+  async function open(value, purpose) {
+    const encrypted = Uint8Array.from(atob(value), (c) => c.charCodeAt(0))
+    const bytes = await crypto.subtle.decrypt(loginParams(nonce, email, purpose), privateKey, encrypted)
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  }
   try {
-    const encrypted = Uint8Array.from(atob(body.encryptedKey), (c) => c.charCodeAt(0))
-    const bytes = await crypto.subtle.decrypt(loginParams(nonce, email), privateKey, encrypted)
-    return new TextDecoder().decode(bytes)
+    const key = await open(body.encryptedKey, path)
+    if (path === 'login') return key
+    return { key, newPassword: await open(body.encryptedPassword, path + '/new') }
   } catch {
-    return ''
+    requireThat(false, expired, 401)
   }
 }

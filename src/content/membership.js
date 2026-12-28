@@ -25,3 +25,11 @@ export function validDeclineReason(value) {
     !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value)
   )
 }
+
+export function receiptTime(seconds) {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Chicago',
+    dateStyle: 'medium',
+    timeStyle: 'long',
+  }).format(new Date(seconds * 1000))
+}

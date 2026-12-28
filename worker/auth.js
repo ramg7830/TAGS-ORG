@@ -1,4 +1,5 @@
 import { digest, emailOf, hex, json, query, requireThat } from './common.js'
+import { verifyPassword } from './passwords.js'
 import { openLogin } from './login-challenge.js'
 import { portalIds } from './access.js'
 
@@ -10,12 +11,11 @@ export async function login(request, env, body) {
   const db = env.DB
   const email = emailOf(body.email)
   const submitted = await openLogin(request, env, body, email)
-  const key = /^[0-9a-f]{64}$/.test(submitted) ? submitted : ''
+  const account = await verifyPassword(db, email, submitted)
+  if (account?.temporary) return json({ mustChangePassword: true })
   const agent = request.headers.get('User-Agent')?.slice(0, 240) ?? null
-  // Only server-generated 256-bit credentials can use this verifier.
-  const verifier = 'key-v1:' + hex(await digest(key))
   const token = hex(crypto.getRandomValues(new Uint8Array(32)))
-  const issued = await query(
+  const issued = account && await query(
     db,
     `INSERT INTO login_sessions
       (user_id, token_hash, idle_timeout_seconds, expires_at, user_agent)
@@ -26,7 +26,7 @@ export async function login(request, env, body) {
     lifetime,
     agent,
     email,
-    verifier,
+    account.hash,
   ).first()
   if (!issued) {
     await query(
@@ -36,7 +36,7 @@ export async function login(request, env, body) {
       email,
       agent,
     ).run()
-    requireThat(false, 'Check your email and sign-in key.', 401)
+    requireThat(false, 'Check your email and password. If your temporary password expired, request a reset.', 401)
   }
   return json({ ok: true }, 200, cookie(token, lifetime))
 }
@@ -53,7 +53,7 @@ export async function authorize(request, db, logout) {
       AND unixepoch() < min(expires_at, last_seen_at+idle_timeout_seconds)
       AND user_id IN (SELECT user_id FROM user_accounts WHERE disabled_at IS NULL
         AND verified_at IS NOT NULL AND user_id IN (${portalIds}))
-    RETURNING user_id, min(expires_at,last_seen_at+idle_timeout_seconds) AS deadline`,
+    RETURNING id, user_id, min(expires_at,last_seen_at+idle_timeout_seconds) AS deadline`,
       await digest(token),
     ).first())
   if (logout) return json({ ok: true }, 200, cookie('', 0))

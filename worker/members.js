@@ -9,7 +9,7 @@ const invalid =
   'We couldn’t match those details to one member. Try your Member ID or enter the form manually.'
 
 const eligible = `(
-      EXISTS(SELECT 1 FROM memberships WHERE user_id=u.id AND status IN ('pending','approved'))
+      EXISTS(SELECT 1 FROM memberships WHERE user_id=u.id AND status='approved')
       OR EXISTS(SELECT 1 FROM user_roles r JOIN roles ON roles.id=r.role_id WHERE r.user_id=u.id AND roles.name='Member')
     )`
 
@@ -176,18 +176,24 @@ function familyMembers({ plan, familyMembers = [] }) {
 export async function apply(db, body, person, key, contactQueries, today, comments) {
   const family = familyMembers(body)
   const { age, gender } = demographics(body)
-  const year = Number(today.slice(0, 4))
+  const currentYear = Number(today.slice(0, 4))
+  const year = body.year === undefined ? currentYear : body.year
   requireThat(
-    body.year === undefined || String(body.year) === String(year),
-    'The registration year has changed. Reopen the form and try again.',
+    ['number', 'string'].includes(typeof year) &&
+      [String(currentYear), String(currentYear + 1)].includes(String(year)),
+    'Choose the current or next membership year. Refresh the form and try again.',
     409,
   )
-  const transactionId = field(body.transactionId, 'payment transaction ID', 128)
-  requireThat(!/[\x00-\x1f\x7f]/.test(transactionId), 'Check payment transaction ID.')
+  const { paymentMethod = 'zelle' } = body
+  requireThat(paymentMethod === 'cash' || paymentMethod === 'zelle', 'Choose Zelle or cash at event.')
+  const cash = paymentMethod === 'cash'
+  const transactionId = field(body.transactionId, 'payment transaction ID', 128, !cash) || null
+  const cashEvent = field(body.cashEvent, 'event name', 120, false) || null
+  requireThat(cash ? !transactionId : !cashEvent, 'Check the details for the selected payment method.')
+  requireThat(!/[\x00-\x1f\x7f]/.test(transactionId || cashEvent || ''), 'Check your payment details.')
   const address = addressFields(body.address)
   const ref = address ? crypto.randomUUID() : null
   const addressId = '(SELECT id FROM addresses WHERE registration_ref=?)'
-  const secret = newCode()
   try {
     const results = await db.batch([
       ...contactQueries,
@@ -205,12 +211,14 @@ export async function apply(db, body, person, key, contactQueries, today, commen
       query(
         db,
         `INSERT INTO memberships(user_id,membership_type,membership_year,comments,submitted_at,
-          payment_transaction_id,address_id,linked_member,applicant_age,applicant_gender,amount_due_cents)
-          VALUES (${person},?,?,?,unixepoch(),?,${addressId},?,?,?,?) RETURNING id`,
+          payment_method,cash_event,payment_transaction_id,address_id,linked_member,applicant_age,applicant_gender,amount_due_cents)
+          VALUES (${person},?,?,?,unixepoch(),?,?,?,${addressId},?,?,?,?) RETURNING id`,
         key,
         body.plan,
-        year,
+        Number(year),
         comments,
+        paymentMethod,
+        cashEvent,
         transactionId,
         ref,
         Number(!!body.memberId?.trim()),
@@ -222,8 +230,11 @@ export async function apply(db, body, person, key, contactQueries, today, commen
         query(
           db,
           `INSERT INTO membership_family_members(membership_id,position,first_name,last_name,age,gender)
-          VALUES ((SELECT id FROM memberships WHERE payment_transaction_id=? AND status<>'cancelled'),?,?,?,?,?)`,
-          transactionId,
+          VALUES ((SELECT id FROM memberships WHERE user_id=${person} AND membership_year=?
+            AND membership_type=? AND status='pending'),?,?,?,?,?)`,
+          key,
+          Number(year),
+          body.plan,
           i + 2,
           relative.firstName,
           relative.lastName,
@@ -231,20 +242,9 @@ export async function apply(db, body, person, key, contactQueries, today, commen
           relative.gender,
         ),
       ),
-      query(
-        db,
-        `INSERT INTO member_cards(user_id,lookup_hash,autofill_address_id)
-        VALUES (${person},?,${addressId}) ON CONFLICT(user_id) DO NOTHING RETURNING member_ref`,
-        key,
-        await digest(secret),
-        ref,
-      ),
     ])
-    const issued = results.at(-1).results[0]
     const membershipId = results[contactQueries.length + (address ? 1 : 0)].results[0].id
-    const receipt = { membershipId, year, people: 1 + family.length }
-    if (issued) receipt.memberId = issued.member_ref + '.' + secret
-    return receipt
+    return { membershipId, year: Number(year), people: 1 + family.length }
   } catch (e) {
     if (/UNIQUE constraint failed: memberships\./i.test(e.message)) {
       requireThat(

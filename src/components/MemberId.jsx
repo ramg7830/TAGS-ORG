@@ -27,7 +27,6 @@ export function ForgetAutofill({ onForget, disabled }) {
 }
 
 export function MemberReceipt({ memberId }) {
-  const fullCode = memberId.includes('.')
   const [copied, setCopied] = useState(false)
   const input = useRef(null)
   async function copy() {
@@ -41,7 +40,7 @@ export function MemberReceipt({ memberId }) {
   }
   return (
     <div className="id-receipt">
-      <label htmlFor="new-member-id">{fullCode ? 'Private autofill code' : 'Save your Member ID'}</label>
+      <label htmlFor="new-member-id">Private autofill code</label>
       <div className="id-row">
         <input ref={input} id="new-member-id" readOnly value={memberId} onFocus={(e) => e.target.select()} />
         <button className="button button-green" type="button" onClick={copy}>
@@ -49,12 +48,7 @@ export function MemberReceipt({ memberId }) {
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <p>
-        {fullCode
-          ? 'Keep the full code private. Anyone with it can retrieve your contact details and address.'
-          : 'Keep your ID private. For 30 minutes on this browser, use your Member ID, phone or email to fill in RSVP, volunteer and contribution forms.'}
-      </p>
-      {!fullCode && <ForgetAutofill />}
+      <p>Keep the full code private. Anyone with it can retrieve your contact details and address.</p>
     </div>
   )
 }
