@@ -54,7 +54,7 @@ function GrantTable({ value, change, busy, isSuperAdmin }) {
         WRITE alone keeps private lists hidden.
       </p>
       <p className="access-hint">
-        Signups currently support READ only.
+        Staff can view signup lists with READ. Only Admins and Super-Admins can add or edit signups.
         {isSuperAdmin && ' DELETE applies to trustees, photos and committee seats.'}
       </p>
       <details className="access-help">
@@ -70,8 +70,7 @@ function GrantTable({ value, change, busy, isSuperAdmin }) {
           </p>
         )}
         <p>
-          RSVPs, Volunteers and Contributions currently have viewing tools only. Permissions apply only where
-          an action exists. Public forms stay open to everyone.
+          Only Super-Admins can permanently delete signups. Public forms stay open to everyone.
         </p>
       </details>
     </>

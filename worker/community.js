@@ -1,19 +1,24 @@
 import { approvalReason, validDeclineReason } from '../src/content/membership.js'
 import { retryWindow } from './membership-email.js'
 import { decodePortrait, portraitUrl } from './portraits.js'
-import { apply, lookup, matchMember } from './members.js'
+import { apply, lookup, matchMember, normalizedName } from './members.js'
 import { field, emailOf, query, requireThat, numberOf, digest, hex } from './common.js'
 import { stLouisDate, isEventDate } from '../src/content/events.js'
 import { committee } from '../src/content/organization.js'
 
-export async function catalog(db, admin = false) {
+export async function catalog(db, admin = false, superAdmin = false) {
   const where = admin ? '' : 'WHERE e.published=1 AND e.event_date>=?'
   const [events, offices, trustees] = await db.batch([
     query(
       db,
       `SELECT e.id,t.name AS title,e.event_date AS date,e.event_time AS time,
       e.venue,e.details,e.asks_bathukamma AS bathukamma,e.published
-      ${admin ? ',e.revision' : ''},
+      ${admin ? ',e.revision' : ''}
+      ${superAdmin ? `,e.signup_version AS signupVersion,
+        (SELECT count(*) FROM event_rsvps WHERE event_id=e.id) AS rsvpCount,
+        (SELECT count(*) FROM volunteer_roster WHERE event_id=e.id) AS volunteerCount,
+        (SELECT count(*) FROM contribution_pledges WHERE event_id=e.id) AS pledgeCount,
+        EXISTS(SELECT 1 FROM contributions WHERE event_id=e.id) AS hasDonations` : ''},
       (SELECT json_group_array(json_object('id',id,'name',name))
        FROM event_volunteer_groups WHERE event_id=e.id AND is_open=1) AS groups
       FROM events e JOIN event_types t ON t.id=e.event_type_id ${where}
@@ -177,8 +182,10 @@ export async function saveEvent(db, body, id) {
         )
       : query(
           db,
-          `INSERT INTO events(event_type_id,event_date,event_time,venue,details,published,
-        asks_bathukamma,revision) VALUES (${type},?,?,?,?,?,?,?) RETURNING id`,
+          `INSERT INTO events(id,event_type_id,event_date,event_time,venue,details,published,
+        asks_bathukamma,revision) VALUES (
+          (SELECT max(highest,coalesce((SELECT max(id) FROM events),0))+1 FROM retired_numbers WHERE kind='events'),
+          ${type},?,?,?,?,?,?,?) RETURNING id`,
           ...params,
         ),
     query(
@@ -206,7 +213,8 @@ export async function membershipList(db) {
   const rows = (
     await query(
       db,
-      `SELECT m.id, m.membership_type AS plan, m.membership_year AS year,
+      `SELECT m.id, m.user_id AS userId, m.membership_type AS plan, m.membership_year AS year,
+      m.submitted_at AS submittedAt, m.linked_member AS linkedMember,
       m.amount_due_cents AS amountDueCents, m.applicant_age AS age, m.applicant_gender AS gender,
       (SELECT json_group_array(json_object('firstName',f.first_name,'lastName',f.last_name,
         'age',f.age,'gender',f.gender) ORDER BY f.position)
@@ -222,13 +230,18 @@ export async function membershipList(db) {
       m.payment_method AS paymentMethod, m.cash_event AS cashEvent,
       p.transaction_id AS cashReceipt, p.amount_cents AS cashAmountCents, p.status AS cashStatus,
       receiver.first_name || ' ' || receiver.last_name AS receivedBy, m.reviewed_at AS reviewedAt,
+      coalesce(decision.approver_name, reviewer.first_name || ' ' || reviewer.last_name) AS reviewedBy,
       a.street1,a.street2,a.city,a.county,a.state,a.zip,a.country
     FROM memberships m JOIN users u ON m.user_id=u.id
-    LEFT JOIN addresses a ON a.id=m.address_id
+    LEFT JOIN addresses a ON a.id=coalesce(m.address_id, CASE WHEN m.linked_member=1 THEN u.address_id END)
     LEFT JOIN member_cards c ON c.user_id=u.id AND m.status='approved'
     LEFT JOIN membership_payments p ON p.membership_id=m.id AND p.payment_type='cash' AND p.received_by IS NOT NULL
     LEFT JOIN users receiver ON receiver.id=p.received_by
-    ORDER BY m.status='pending' DESC, m.id DESC LIMIT 200`,
+    LEFT JOIN users reviewer ON reviewer.id=m.reviewed_by
+    -- Declines and older approvals also have the reviewer's name saved at decision time.
+    LEFT JOIN membership_emails decision ON decision.membership_id=m.id
+      AND decision.kind=CASE m.status WHEN 'cancelled' THEN 'decline_alert' WHEN 'approved' THEN 'approval' END
+    ORDER BY m.status='pending' DESC, m.id DESC`,
       retryWindow,
     ).all()
   ).results
@@ -292,30 +305,88 @@ export async function review(db, id, { status, declineReason, cashReceived = fal
   }
 }
 
-export async function roster(db, id, keys) {
+// Trustee roles are attached to contacts. The public trustee list has names only.
+const trusteeRole = `EXISTS(SELECT 1 FROM user_roles r JOIN roles ON roles.id=r.role_id
+  WHERE r.user_id=u.id AND roles.name='Trustee') AS trusteeRole`
+
+function withAffiliation({ trusteeRole, ...row }, trusteeNames) {
+  if (!row.member_id) return { ...row, affiliation: 'Volunteer' }
+  const isTrustee = trusteeRole || trusteeNames.has(normalizedName(row.first_name + ' ' + row.last_name))
+  return { ...row, affiliation: isTrustee ? 'BOD' : 'Member' }
+}
+
+export async function roster(db, id, keys, admin = false) {
+  const signupKey = admin ? 'signup_key AS signupKey,' : ''
   const queries = {
     rsvps: query(
       db,
-      `SELECT member_id,first_name,last_name,email,phone,comments,attendee_count,bringing_bathukamma
-      FROM rsvp_roster WHERE event_id=? ORDER BY last_name,first_name`,
+      `SELECT ${signupKey}member_id,first_name,last_name,email,phone,comments,attendee_count,bringing_bathukamma
+      FROM event_rsvps JOIN users ON users.id=event_rsvps.user_id WHERE event_id=? ORDER BY last_name,first_name`,
       id,
     ),
     volunteers: query(
       db,
-      `SELECT member_id,first_name,last_name,email,phone,comments,group_name
-      FROM volunteer_roster WHERE event_id=? ORDER BY group_name,last_name`,
+      `SELECT ${signupKey}member_id,first_name,last_name,email,phone,comments,${trusteeRole},g.name AS group_name,g.id AS group_id
+      FROM volunteers v JOIN users u ON u.id=v.user_id
+      JOIN event_volunteer_groups g ON g.id=v.event_volunteer_group_id WHERE g.event_id=? ORDER BY group_name,last_name`,
       id,
     ),
     pledges: query(
       db,
-      `SELECT p.member_id,first_name,last_name,email,phone,comments,amount_cents
+      `SELECT ${signupKey}p.member_id,first_name,last_name,email,phone,comments,${trusteeRole},amount_cents
       FROM contribution_pledges p JOIN users u ON p.user_id=u.id
       WHERE p.event_id IS ? ORDER BY p.id DESC`,
       id,
     ),
   }
-  const results = await db.batch(keys.map((key) => queries[key]))
-  return Object.fromEntries(keys.map((key, i) => [key, results[i].results]))
+  const statements = keys.map((key) => queries[key])
+  if (keys.some((key) => key !== 'rsvps')) {
+    statements.push(query(db, 'SELECT name_key FROM trustees WHERE active=1'))
+  }
+  const results = await db.batch(statements)
+  const trusteeNames = new Set(results[keys.length]?.results.map((t) => t.name_key))
+  return Object.fromEntries(keys.map((key, i) => {
+    const rows = results[i].results
+    return [key, key === 'rsvps' ? rows : rows.map((row) => withAffiliation(row, trusteeNames))]
+  }))
+}
+
+export async function manualContact(db, body, kind, contactQueries, selectedRef) {
+  const first = field(body.firstName, 'first name', 60)
+  const last = field(body.lastName, 'last name', 60)
+  if (kind === 'memberships') memberInitials(first, last)
+  const email = emailOf(body.email)
+  const phone = field(body.phone, 'phone', 25).replace(/[\s().+-]/g, '')
+  requireThat(/^\d{7,15}$/.test(phone), 'Enter a valid phone number with an area code.')
+  const guestKey = hex(
+    await digest(JSON.stringify([first.toLowerCase(), last.toLowerCase(), email, phone])),
+  )
+  const match =
+    kind === 'memberships' ? { guestKey } : await matchMember(db, first, last, email, phone, guestKey, selectedRef)
+  if (match.memberRef) return { key: match.userId, person: '?', memberRef: match.memberRef }
+  const key = match.guestKey
+  contactQueries.push(
+    query(
+      db,
+      `INSERT INTO users(first_name,last_name,email,phone,guest_key)
+         VALUES(?,?,?,?,?) ON CONFLICT(guest_key) DO NOTHING`,
+      first,
+      last,
+      email,
+      phone,
+      key,
+    ),
+  )
+  return { key, person: '(SELECT id FROM users WHERE guest_key=?)', memberRef: null }
+}
+
+export function pledgeCents(body) {
+  const amount = field(body.amount, 'pledge amount', 10)
+  requireThat(
+    /^\d{1,7}(\.\d{1,2})?$/.test(amount) && Number(amount) > 0,
+    'Enter a positive USD amount to the cent.',
+  )
+  return Math.round(Number(amount) * 100)
 }
 
 // A private ID resolves to its existing user. Manual entry never updates the stored contact.
@@ -342,37 +413,10 @@ export async function submit(db, kind, body, session) {
     key = verified.userId
     person = '?'
   } else {
-    const first = field(body.firstName, 'first name', 60)
-    const last = field(body.lastName, 'last name', 60)
-    if (kind === 'memberships') memberInitials(first, last)
-    const email = emailOf(body.email)
-    const phone = field(body.phone, 'phone', 25).replace(/[\s().+-]/g, '')
-    requireThat(/^\d{7,15}$/.test(phone), 'Enter a valid phone number with an area code.')
-    const guestKey = hex(
-      await digest(JSON.stringify([first.toLowerCase(), last.toLowerCase(), email, phone])),
-    )
-    const match =
-      kind === 'memberships' ? { guestKey } : await matchMember(db, first, last, email, phone, guestKey)
-    if (match.memberRef) {
-      key = match.userId
-      memberRef = match.memberRef
-      person = '?'
-    } else {
-      key = match.guestKey
-      person = '(SELECT id FROM users WHERE guest_key=?)'
-      contactQueries.push(
-        query(
-          db,
-          `INSERT INTO users(first_name,last_name,email,phone,guest_key)
-           VALUES(?,?,?,?,?) ON CONFLICT(guest_key) DO NOTHING`,
-          first,
-          last,
-          email,
-          phone,
-          key,
-        ),
-      )
-    }
+    const manual = await manualContact(db, body, kind, contactQueries)
+    key = manual.key
+    person = manual.person
+    memberRef = manual.memberRef
   }
   const today = stLouisDate()
   const eventId =
@@ -383,13 +427,9 @@ export async function submit(db, kind, body, session) {
     requireThat(await query(db, valid, eventId, today).first(), 'This event is no longer open.', 409)
   let insert
   if (kind === 'memberships') {
-    return apply(db, body, person, key, contactQueries, today, comments)
+    return apply(db, body, person, key, contactQueries, today, comments, Boolean(memberId))
   } else if (kind === 'pledges') {
-    const amount = field(body.amount, 'pledge amount', 10)
-    requireThat(
-      /^\d{1,7}(\.\d{1,2})?$/.test(amount) && Number(amount) > 0,
-      'Enter a positive USD amount to the cent.',
-    )
+    const cents = pledgeCents(body)
     requireThat(typeof body.requestId === 'string' && /^[\da-f-]{36}$/.test(body.requestId))
     insert = query(
       db,
@@ -398,7 +438,7 @@ export async function submit(db, kind, body, session) {
       key,
       memberRef,
       eventId,
-      Math.round(Number(amount) * 100),
+      cents,
       comments,
       body.requestId,
       eventId,

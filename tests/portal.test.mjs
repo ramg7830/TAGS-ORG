@@ -507,6 +507,7 @@ test('registration notifies both parties and approval sends the ID only to the m
   const data = await call('admin/dashboard')
   assert.equal(data.emailConfigured, true)
   assert.equal(data.memberships[0].approvalReason, 'Amount Received')
+  assert.equal(data.memberships[0].reviewedBy, 'System Admin')
   assert.equal(data.memberships[0].declineReason, null)
   assert.deepEqual(data.memberships[0].emails, {
     receipt: 'accepted',
@@ -659,6 +660,7 @@ test('declines require a member-facing reason and notify only the member and TAG
   }
   const [row] = (await call('admin/dashboard')).memberships
   assert.equal(row.declineReason, reason)
+  assert.equal(row.reviewedBy, 'System Admin')
   assert.equal(row.approvalReason, null)
   assert.equal(row.status, 'cancelled')
   assert.deepEqual(row.emails, {
@@ -690,6 +692,7 @@ test('a failed TAGS decline alert retries independently with the original review
   assert.deepEqual(messages[4].body.to, ['tags.stl@gmail.com'])
   assert.equal(messages[3].headers['Idempotency-Key'], messages[4].headers['Idempotency-Key'])
   assert.deepEqual(messages[3].body, messages[4].body)
+  assert.equal((await call('admin/dashboard')).memberships[0].reviewedBy, 'System Admin')
 })
 
 test('unconfigured delivery queues safely, declines and failed applications never send confirmation', async (t) => {
@@ -1654,6 +1657,7 @@ test('read-only users cannot mutate and access changes revoke sessions and stale
   await signIn()
   const d = await call('admin/dashboard')
   assert(d.memberships && d.events && d.trustees && d.committee)
+  await call('admin/memberships/1/renew', 'POST', {}, 403)
   await call('admin/events', 'POST', event, 403)
   await call('admin/events/1', 'PUT', event, 403)
   await call('admin/memberships/1', 'PATCH', { status: 'approved' }, 403)
@@ -1670,6 +1674,7 @@ test('read-only users cannot mutate and access changes revoke sessions and stale
   await signIn()
   assert.equal((await call('admin/dashboard')).memberships, undefined)
   await call('admin/memberships/1/reissue', 'POST', {}, 403)
+  await call('admin/memberships/1/renew', 'POST', {}, 403)
   const { id } = await call('admin/trustees', 'POST', { name: 'New trustee' }, 201)
   await call('admin/trustees/' + id, 'DELETE', { revision: 1 }, 403)
   await call('admin/trustees/' + id + '/photo', 'DELETE', { version: 0 }, 403)
@@ -1698,7 +1703,7 @@ test('full trustee access does not grant administration or implicit committee re
 })
 
 test('staff decisions use the authenticated reviewer and respect independent roster grants', async (t) => {
-  const { call, signIn, account, db } = await limited(t, {
+  const { call, signIn, account, db, login } = await limited(t, {
     members: ['WRITE'],
     pledges: ['READ'],
     volunteers: ['READ'],
@@ -1716,6 +1721,8 @@ test('staff decisions use the authenticated reviewer and respect independent ros
   await call('admin/memberships/1/reissue', 'POST', {}, 403)
   await call('admin/logout', 'POST', {})
   await call('admin/dashboard', 'GET', undefined, 401)
+  await login()
+  assert.equal((await call('admin/dashboard')).memberships[0].reviewedBy, 'Lee Helper')
 })
 
 test('committee write and delete are checked separately for each changed seat', async (t) => {
@@ -2143,4 +2150,405 @@ test('new passwords need eight characters, a digit and a symbol or punctuation m
     assert.equal(passwordError(valid), undefined)
   for (const invalid of ['abcde1!', 'abcdefg!', 'abcdef12', 'abcdef 1', 'abcdefé1', 'a'.repeat(127) + '1!'])
     assert.ok(passwordError(invalid))
+})
+
+test('admin renewal preserves the previous term, member ID, address and family through cash approval', async () => {
+  const { call, login } = setup()
+  await call('memberships', 'POST', { ...registration, address, familyMembers: relatives }, 202)
+  await login()
+  const path = 'admin/memberships/1/renew'
+  const body = {
+    year: year + 1, plan: 'family_annual', age: 36, gender: 'Female',
+    familyMembers: relatives.slice(0, 1), paymentMethod: 'cash', cashEvent: 'Festival',
+    userId: 1, email: 'another@example.org', status: 'approved', cashReceived: true,
+  }
+  await call(path, 'POST', body, 409)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  const [original] = (await call('admin/dashboard')).memberships
+  await call(path, 'POST', { ...body, year }, 409)
+  await call(path, 'POST', { ...body, year: year + 2 }, 409)
+  await call(path, 'POST', body, 202)
+  await call(path, 'POST', body, 409)
+  const [pending, previous] = (await call('admin/dashboard')).memberships
+  assert.equal(pending.status, 'pending')
+  assert.equal(pending.userId, original.userId)
+  assert.equal(pending.email, original.email)
+  assert.equal(pending.memberRef, null)
+  assert.equal(pending.street1, address.street1)
+  assert.equal(pending.cashReceipt, null)
+  assert.equal(pending.transactionId, null)
+  assert.deepEqual(pending.familyMembers, body.familyMembers)
+  assert.deepEqual(previous.familyMembers, relatives)
+  assert.equal(previous.transactionId, registration.transactionId)
+  await call('admin/memberships/2', 'PATCH', { status: 'approved', cashReceived: true })
+  const [approved, prior] = (await call('admin/dashboard')).memberships
+  assert.equal(approved.status, 'approved')
+  assert.equal(approved.memberRef, original.memberRef)
+  assert.equal(prior.memberRef, original.memberRef)
+  assert.equal(prior.cashReceipt, null)
+  assert.equal(approved.cashAmountCents, 5000)
+  await call(path, 'POST', body, 409)
+})
+
+test('expired terms can renew for this year with a different plan and a fresh payment reference', async () => {
+  const { call, login, db } = setup()
+  await call('memberships', 'POST', registration, 202)
+  await login()
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  db.prepare('UPDATE memberships SET membership_year=? WHERE id=1').run(year - 1)
+  const path = 'admin/memberships/1/renew'
+  const body = { year, age: 36, gender: 'Female', plan: 'single_annual' }
+  await call(path, 'POST', body, 400)
+  await call(path, 'POST', { ...body, transactionId: registration.transactionId }, 409)
+  await call(path, 'POST', { ...body, transactionId: 'renew-1' }, 202)
+  const [renewal, original] = (await call('admin/dashboard')).memberships
+  assert.equal(renewal.year, year)
+  assert.equal(renewal.amountDueCents, 2500)
+  assert.equal(original.year, year - 1)
+  assert.equal(original.status, 'approved')
+})
+
+const permanent = { confirm: true }
+const deletionPaths = ['memberships/1', 'events/1', ...['rsvps', 'volunteers', 'pledges'].map(
+  (kind) => 'signups/' + kind + '/' + 'a'.repeat(32),
+)]
+
+test('permanent deletion requires a Super-Admin even with delegated DELETE grants', async (t) => {
+  const admin = setup()
+  for (const path of deletionPaths) await admin.call('admin/' + path, 'DELETE', permanent, 401)
+  await admin.login()
+  for (const path of deletionPaths) await admin.call('admin/' + path, 'DELETE', permanent, 403)
+  const grants = Object.fromEntries(['members', 'events', 'rsvps', 'volunteers', 'pledges'].map(
+    (key) => [key, ['READ', 'WRITE', 'DELETE']],
+  ))
+  const { call, signIn } = await limited(t, grants)
+  await call('admin/events', 'POST', event, 201)
+  await call('rsvps', 'POST', { ...person, eventId: 1, attendees: 2 }, 202)
+  await signIn()
+  for (const path of deletionPaths) await call('admin/' + path, 'DELETE', permanent, 403)
+  assert.equal((await call('admin/roster/1')).rsvps[0].signupKey, undefined)
+  assert.equal((await call('admin/dashboard')).events[0].signupVersion, undefined)
+})
+
+test('deleting a declined application removes its private data, rejects pending and stale requests and retires the number', async () => {
+  const { call, login, db } = setup({ superAdmin: true })
+  await login()
+  await call('memberships', 'POST', { ...registration, address, familyMembers: relatives }, 202)
+  const path = 'admin/memberships/1'
+  const request = { confirm: true, userId: 2, year, status: 'cancelled' }
+  await call(path, 'DELETE', { ...request, status: 'pending' }, 409)
+  await call(path, 'DELETE', request, 409)
+  await call(path, 'PATCH', { status: 'cancelled', declineReason: 'Duplicate' })
+  await call(path, 'DELETE', { ...request, confirm: false }, 400)
+  await call(path, 'DELETE', { ...request, status: 'approved' }, 409)
+  await call(path, 'DELETE', { ...request, userId: 1 }, 409)
+  await call(path, 'DELETE', request)
+  for (const table of ['memberships', 'membership_family_members', 'membership_emails', 'addresses'])
+    assert.equal(db.prepare('SELECT count(*) n FROM ' + table).get().n, 0)
+  assert.equal(db.prepare('SELECT count(*) n FROM users').get().n, 1)
+  await call('memberships', 'POST', registration, 202)
+  assert.equal((await call('admin/dashboard')).memberships[0].id, 2)
+  await call(path, 'DELETE', request, 409)
+})
+
+test('deleting one approved term preserves renewals, then retires the last ID without deleting signups', async () => {
+  const { call, login, db } = setup({ superAdmin: true })
+  await login()
+  await call('admin/events', 'POST', event, 201)
+  await call('memberships', 'POST', { ...cashApplication, address, familyMembers: relatives }, 202)
+  const path = 'admin/memberships/1'
+  await call(path, 'PATCH', { status: 'approved', cashReceived: true })
+  const { memberId } = await call(path + '/reissue', 'POST', {})
+  const ref = memberId.split('.')[0]
+  const details = { memberId, eventId: 1, groupId: 1, amount: '10', attendees: 3, requestId: crypto.randomUUID() }
+  for (const kind of ['rsvps', 'volunteers', 'pledges']) await call(kind, 'POST', details, 202)
+  await call(path + '/renew', 'POST', { ...registration, year: year + 1 }, 202)
+  await call('admin/memberships/2', 'PATCH', { status: 'approved' })
+  const request = { confirm: true, userId: 2, year, status: 'approved' }
+  await call(path, 'DELETE', request)
+  const [term] = (await call('admin/dashboard')).memberships
+  assert.equal(term.memberRef, ref)
+  assert.equal(term.year, year + 1)
+  assert.equal(db.prepare('SELECT count(*) n FROM membership_payments').get().n, 0)
+  assert.equal(db.prepare('SELECT count(*) n FROM membership_emails WHERE membership_id=1').get().n, 0)
+  assert.equal(db.prepare('SELECT count(*) n FROM addresses').get().n, 0)
+  for (const list of Object.values(await call('admin/roster/1'))) assert.equal(list[0].member_id, ref)
+  await call('admin/memberships/2', 'DELETE', { ...request, year: year + 1 })
+  for (const list of Object.values(await call('admin/roster/1'))) assert.equal(list[0].member_id, null)
+  assert.equal(db.prepare('SELECT count(*) n FROM member_cards').get().n, 0)
+  assert.equal(db.prepare("SELECT count(*) n FROM user_roles JOIN roles ON role_id=id WHERE name='Member'").get().n, 0)
+  await call('rsvps', 'POST', details, 404)
+  assert.equal(db.prepare('SELECT count(*) n FROM users').get().n, 2)
+  await call('memberships', 'POST', cashApplication, 202)
+  await call('admin/memberships/3', 'PATCH', { status: 'approved', cashReceived: true })
+  const [newTerm] = (await call('admin/dashboard')).memberships
+  assert.notEqual(newTerm.memberRef, ref)
+  assert.equal(newTerm.cashReceipt, 'CASH-' + year + '-1002')
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
+})
+
+test('signups can be deleted individually, including volunteer groups, repeated pledges and the general fund', async () => {
+  const { call, login, db } = setup({ superAdmin: true })
+  await login()
+  await call('admin/events', 'POST', event, 201)
+  const detail = { ...person, eventId: 1, attendees: 4, amount: '10' }
+  for (const groupId of [1, 2]) await call('volunteers', 'POST', { ...detail, groupId }, 202)
+  for (const eventId of [1, 1, null])
+    await call('pledges', 'POST', { ...detail, eventId, requestId: crypto.randomUUID() }, 202)
+  await call('rsvps', 'POST', detail, 202)
+  const roster = await call('admin/roster/1')
+  const remove = (kind, entry, expected = 200) =>
+    call('admin/signups/' + kind + '/' + entry.signupKey, 'DELETE', permanent, expected)
+  for (const [kind, list] of Object.entries(roster)) {
+    assert.match(list[0].signupKey, /^[a-f0-9]{32}$/)
+    await remove(kind, list[0])
+    assert.deepEqual((await call('admin/roster/1'))[kind], list.slice(1))
+  }
+  await call('rsvps', 'POST', detail, 202)
+  await remove('rsvps', roster.rsvps[0], 409)
+  const general = (await call('admin/roster/general')).pledges[0]
+  await remove('pledges', general)
+  assert.equal((await call('admin/roster/general')).pledges.length, 0)
+  assert.equal((await call('admin/roster/1')).rsvps.length, 1)
+  assert.equal(db.prepare('SELECT count(*) n FROM users').get().n, 2)
+})
+
+test('event deletion checks revisions, clears only linked records and protects received contributions', async () => {
+  const { call, login, db } = setup({ superAdmin: true })
+  await login()
+  await call('admin/events', 'POST', event, 201)
+  const getEvent = async () => (await call('admin/dashboard')).events[0]
+  const original = await getEvent()
+  const remove = (e, expected = 200) => call('admin/events/1', 'DELETE', { ...permanent,
+    revision: e.revision, signupVersion: e.signupVersion }, expected)
+  const detail = { ...person, eventId: 1, attendees: 4, groupId: 1, amount: '12', requestId: crypto.randomUUID() }
+  for (const kind of ['rsvps', 'volunteers', 'pledges']) await call(kind, 'POST', detail, 202)
+  await call('pledges', 'POST', { ...detail, eventId: '', requestId: crypto.randomUUID() }, 202)
+  await remove(original, 409)
+  const signed = await getEvent()
+  assert.deepEqual([signed.rsvpCount, signed.volunteerCount, signed.pledgeCount], [1, 1, 1])
+  await call('admin/events/1', 'PUT', { ...event, revision: signed.revision, groups: 'Setup' })
+  await remove(signed, 409)
+  await remove(await getEvent())
+  for (const table of ['events', 'event_rsvps', 'volunteers', 'event_volunteer_groups'])
+    assert.equal(db.prepare('SELECT count(*) n FROM ' + table).get().n, 0)
+  assert.equal((await call('admin/roster/general')).pledges.length, 1)
+  assert.equal(db.prepare('SELECT count(*) n FROM contribution_pledges').get().n, 1)
+  assert.equal((await call('admin/events', 'POST', event, 201)).id, 2)
+  db.exec('INSERT INTO contributions(user_id,event_id,amount_cents) VALUES(2,2,1000)')
+  const next = await getEvent()
+  assert.equal(next.hasDonations, 1)
+  await call('admin/events/2', 'DELETE', { ...permanent, revision: next.revision, signupVersion: 0 }, 409)
+  assert.equal((await getEvent()).id, 2)
+  assert.equal(db.prepare('SELECT count(*) n FROM contributions').get().n, 1)
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
+})
+
+test('migration 0019 preserves existing signups and assigns a distinct deletion key to each', () => {
+  const db = new DatabaseSync(':memory:')
+  const migration = '0019_permanent_deletion.sql'
+  for (const file of readdirSync('database/migrations').sort().filter((file) => file < migration))
+    db.exec(readFileSync('database/migrations/' + file, 'utf8'))
+  db.exec(`INSERT INTO users(first_name,last_name,email,guest_key) VALUES ('Test','Guest','guest@example.org','demo');
+    INSERT INTO events(event_type_id,event_date) VALUES (1,'2099-01-01');
+    INSERT INTO event_volunteer_groups(event_id,name) VALUES(1,'Food');
+    INSERT INTO volunteers(user_id,event_volunteer_group_id) VALUES(1,1);
+    INSERT INTO event_rsvps(event_id,user_id,attendee_count) VALUES(1,1,3);
+    INSERT INTO contribution_pledges(request_id,user_id,event_id,amount_cents) VALUES('demo',1,1,1000);`)
+  db.exec(readFileSync('database/migrations/' + migration, 'utf8'))
+  const keys = ['event_rsvps', 'volunteers', 'contribution_pledges'].map((table) =>
+    db.prepare('SELECT signup_key FROM ' + table).get().signup_key)
+  assert.equal(new Set(keys).size, 3)
+  for (const key of keys) assert.match(key, /^[a-f0-9]{32}$/)
+  assert.equal(db.prepare('SELECT attendee_count FROM event_rsvps').get().attendee_count, 3)
+  db.exec('DELETE FROM events WHERE id=1')
+  assert.equal(db.prepare('SELECT count(*) n FROM users').get().n, 0)
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
+  db.close()
+})
+
+test('administrators can add and edit all signup types for past and draft events and the general fund', async () => {
+  const { call, login, db } = setup()
+  const path = 'admin/signups/'
+  await call(path + 'rsvps', 'POST', {}, 401)
+  await login()
+  await call('admin/events', 'POST', { ...event, date: '2020-01-01', published: false }, 201)
+  const [ev] = (await call('admin/dashboard')).events
+  const base = { ...person, eventId: ev.id, revision: ev.revision }
+  await call('rsvps', 'POST', { ...base, attendees: 2 }, 409)
+  const signup = {
+    rsvps: { attendees: '2', bringing: true },
+    volunteers: { groupId: 1 },
+    pledges: { amount: '45.80', requestId: crypto.randomUUID() },
+  }
+  const edits = {
+    rsvps: { attendees: '7', bringing: false },
+    volunteers: { groupId: '2' },
+    pledges: { amount: '55.15' },
+  }
+  for (const [kind, entry] of Object.entries(signup)) {
+    const body = { ...base, ...entry }
+    await call(path + kind, 'POST', body, 201)
+    await call(path + kind, 'POST', body, 409)
+    const [row] = (await call('admin/roster/1'))[kind]
+    const url = path + kind + '/' + row.signupKey
+    await call(url, 'DELETE', { confirm: true }, 403)
+    const updated = { ...base, ...edits[kind], comments: 'Revised' }
+    await call(url, 'PUT', updated)
+    await call(url, 'PUT', updated, 409)
+    const rows = (await call('admin/roster/1'))[kind]
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].comments, 'Revised')
+    assert.notEqual(rows[0].signupKey, row.signupKey)
+  }
+  const roster = await call('admin/roster/1')
+  assert.equal(roster.rsvps[0].attendee_count, 7)
+  assert.equal(roster.rsvps[0].bringing_bathukamma, 0)
+  assert.equal(roster.volunteers[0].group_name, 'Decoration')
+  assert.equal(roster.pledges[0].amount_cents, 5515)
+  const general = { ...person, eventId: 'general', requestId: crypto.randomUUID(), amount: '12.30' }
+  await call(path + 'pledges', 'POST', general, 201)
+  const [pledge] = (await call('admin/roster/general')).pledges
+  const update = path + 'pledges/' + pledge.signupKey
+  await call(update, 'PUT', { ...base, amount: '8' }, 409)
+  await call(update, 'PUT', { ...general, amount: '14.15' })
+  assert.equal((await call('admin/roster/general')).pledges[0].amount_cents, 1415)
+  assert.equal(db.prepare('SELECT count(*) n FROM contributions').get().n, 0)
+  assert.equal(db.prepare('SELECT count(*) n FROM users').get().n, 2)
+})
+
+test('editing a signup isolates shared contacts, preserves membership, and rejects conflicting changes', async () => {
+  const { call, login, db } = setup({ superAdmin: true })
+  await login()
+  await call('admin/events', 'POST', event, 201)
+  await call('admin/events', 'POST', event, 201)
+  await call('memberships', 'POST', registration, 202)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  const { events, memberships } = await call('admin/dashboard')
+  const base = { ...person, eventId: 1, revision: events[0].revision, attendees: 2, groupId: 1 }
+  await call('volunteers', 'POST', base, 202)
+  await call('admin/signups/rsvps', 'POST', base, 201)
+  const [row] = (await call('admin/roster/1')).rsvps
+  assert.equal(row.member_id, memberships[0].memberRef)
+  const url = 'admin/signups/rsvps/' + row.signupKey
+  await call(url, 'PUT', { ...base, revision: 'outdated' }, 409)
+  await call(url, 'PUT', { ...base, attendees: 101 }, 400)
+  await call(url, 'PUT', { ...base, firstName: 'Rani', email: 'other@example.org', memberId: row.member_id })
+  await call(url, 'DELETE', { confirm: true }, 409)
+  const after = await call('admin/roster/1')
+  assert.equal(after.rsvps[0].first_name, 'Rani')
+  assert.equal(after.rsvps[0].member_id, null)
+  assert.equal(after.volunteers[0].first_name, person.firstName)
+  assert.equal(after.volunteers[0].member_id, row.member_id)
+  const dashboard = await call('admin/dashboard')
+  assert.equal(dashboard.memberships[0].email, person.email)
+  await call('admin/events/1', 'DELETE', { confirm: true, revision: base.revision, signupVersion: 2 }, 409)
+  const volunteer = 'admin/signups/volunteers/' + after.volunteers[0].signupKey
+  await call(volunteer, 'PUT', { ...base, groupId: events[1].groups[0].id }, 409)
+  await call('admin/signups/volunteers', 'POST', { ...base, groupId: 2 }, 201)
+  await call(volunteer, 'PUT', { ...base, groupId: 2 }, 409)
+  await call('admin/events/1', 'PUT', { ...event, groups: 'Food', revision: base.revision })
+  const revised = (await call('admin/dashboard')).events[0]
+  await call(volunteer, 'PUT', { ...base, revision: revised.revision, comments: 'Retained' })
+  await call('admin/signups/volunteers', 'POST', { ...base, revision: revised.revision }, 409)
+  assert.equal((await call('admin/roster/1')).volunteers.length, 2)
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
+})
+
+test('staff signup grants remain read-only even with WRITE and DELETE checked', async (t) => {
+  const { call, signIn } = await limited(t, {
+    rsvps: ['READ', 'WRITE', 'DELETE'], volunteers: ['READ', 'WRITE'], pledges: ['READ', 'WRITE'],
+  })
+  await signIn()
+  for (const kind of ['rsvps', 'volunteers', 'pledges']) {
+    const path = 'admin/signups/' + kind
+    await call(path, 'POST', {}, 403)
+    await call(path + '/' + 'a'.repeat(32), 'PUT', {}, 403)
+  }
+})
+
+test('volunteer and pledge affiliations follow membership links and current trustees', async () => {
+  const { call, login, db } = setup()
+  await login()
+  await call('admin/events', 'POST', event, 201)
+  await call('memberships', 'POST', registration, 202)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  for (const contact of [person, { ...person, email: 'other@example.org' }]) {
+    const fields = { ...contact, eventId: 1, groupId: 1, amount: '10', attendees: 2 }
+    for (const kind of ['volunteers', 'pledges', 'rsvps'])
+      await call(kind, 'POST', { ...fields, requestId: crypto.randomUUID() }, 202)
+    await call('pledges', 'POST', { ...fields, eventId: '', requestId: crypto.randomUUID() }, 202)
+  }
+
+  async function check(expected) {
+    const { volunteers, pledges, rsvps } = await call('admin/roster/1')
+    assert.ok(rsvps.every((row) => !('affiliation' in row)))
+    for (const rows of [volunteers, pledges, (await call('admin/roster/general')).pledges]) {
+      assert.equal(rows.length, 2)
+      assert.equal(rows.find((row) => row.member_id).affiliation, expected)
+      assert.equal(rows.find((row) => !row.member_id).affiliation, 'Volunteer')
+      assert.ok(rows.every((row) => !('trusteeRole' in row)))
+    }
+  }
+  await check('Member')
+  const { id } = await call('admin/trustees', 'POST', { name: 'aNu   RAO' }, 201)
+  await check('BOD')
+  await call('admin/trustees/' + id, 'DELETE', { revision: 1 })
+  await check('Member')
+  db.exec(`INSERT INTO user_roles(user_id,role_id)
+    SELECT m.user_id,r.id FROM memberships m JOIN roles r ON r.name='Trustee' WHERE m.id=1`)
+  await check('BOD')
+})
+
+test('admin signups automatically link all three kinds and general pledges to the same approved contact', async () => {
+  const { call, login, db } = setup()
+  await login()
+  await call('admin/events', 'POST', event, 201)
+  await call('memberships', 'POST', registration, 202)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  const { events, memberships } = await call('admin/dashboard')
+  const { memberRef, userId } = memberships[0]
+  const fields = {
+    firstName: ' ANU ', lastName: 'rao', email: 'Anu@Example.org', phone: '+1 314 555-1212',
+    eventId: 1, revision: events[0].revision, groupId: 1, attendees: 2, amount: '18.25',
+  }
+  for (const kind of ['rsvps', 'volunteers', 'pledges']) {
+    const result = await call('admin/signups/' + kind, 'POST', { ...fields, requestId: crypto.randomUUID() }, 201)
+    assert.deepEqual(result, { ok: true, memberRef })
+  }
+  const general = { ...fields, eventId: 'general', linkMemberRef: memberRef, requestId: crypto.randomUUID() }
+  await call('admin/signups/pledges', 'POST', general, 201)
+  const lists = await call('admin/roster/1')
+  for (const rows of Object.values(lists)) assert.equal(rows[0].member_id, memberRef)
+  assert.equal((await call('admin/roster/general')).pledges[0].member_id, memberRef)
+  for (const table of ['event_rsvps', 'volunteers', 'contribution_pledges'])
+    assert.equal(db.prepare('SELECT count(*) n FROM ' + table + ' WHERE user_id<>?').get(userId).n, 0)
+  assert.equal(db.prepare('SELECT count(*) n FROM users').get().n, 2)
+  assert.equal(db.prepare('SELECT count(*) n FROM member_autofill_sessions').get().n, 0)
+})
+
+test('a chosen signup member must still match, and public and ambiguous entries cannot force a link', async () => {
+  const { call, login, db } = setup({ superAdmin: true })
+  await login()
+  await call('memberships', 'POST', registration, 202)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  const [member] = (await call('admin/dashboard')).memberships
+  const pledge = { ...person, eventId: 'general', amount: '5', linkMemberRef: member.memberRef }
+  const add = (body, status) => call('admin/signups/pledges', 'POST', {
+    ...pledge, requestId: crypto.randomUUID(), ...body,
+  }, status)
+  await add({ firstName: 'Different', memberSelected: true }, 409)
+  await add({ phone: '3145550000' }, 409)
+  db.exec(`INSERT INTO users(first_name,last_name,email,phone) VALUES ('Anu','Rao','anu@example.org','3145551212');
+    INSERT INTO user_roles SELECT 3,id FROM roles WHERE name='Member';
+    INSERT INTO member_cards(user_id,member_ref) VALUES(3,'TAGS-AABBCCDDEE');`)
+  assert.equal((await add({ linkMemberRef: undefined }, 201)).memberRef, null)
+  await add({}, 409) // A previously unique preview is now ambiguous.
+  assert.equal((await add({ linkMemberRef: 'TAGS-AABBCCDDEE', memberSelected: true }, 201)).memberRef, 'TAGS-AABBCCDDEE')
+  const publicResult = await call('pledges', 'POST', { ...pledge, memberSelected: true, eventId: '', requestId: crypto.randomUUID() }, 202)
+  assert.deepEqual(publicResult, { ok: true })
+  assert.equal((await call('admin/roster/general')).pledges[0].member_id, null)
+  await call('admin/memberships/1', 'DELETE', { confirm: true, userId: member.userId, year, status: 'approved' })
+  await add({}, 409)
+  assert.equal((await call('admin/roster/general')).pledges.length, 3)
 })

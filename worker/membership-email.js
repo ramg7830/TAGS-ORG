@@ -19,7 +19,7 @@ function message(row) {
       ...base,
       to: [contact],
       subject: `New TAGS membership application for ${row.year}`,
-      text: `A new ${membership} application was submitted.\n\nSign in and open Members to review the application and verify the ${cash ? 'cash' : 'Zelle'} payment.\nhttps://telanganastl.org/#admin`,
+      text: `A new ${membership} application was submitted.\n\nSign in and open Membership approvals to review the application and verify the ${cash ? 'cash' : 'Zelle'} payment.\nhttps://telanganastl.org/#admin/approvals`,
     }
   }
   if (row.kind === 'decline_alert') {
@@ -83,9 +83,10 @@ async function send(env, row) {
     env.DB,
     `UPDATE membership_emails
       SET next_attempt_at=unixepoch()+120, attempts=attempts+1
-      WHERE id=? AND accepted_at IS NULL AND next_attempt_at<=unixepoch() AND created_at>unixepoch()-?
+      WHERE id=? AND send_key=? AND accepted_at IS NULL AND next_attempt_at<=unixepoch() AND created_at>unixepoch()-?
       RETURNING attempts`,
     row.id,
+    row.send_key,
     retryWindow,
   ).first()
   if (!lease) return
@@ -120,11 +121,12 @@ async function send(env, row) {
     env.DB,
     `UPDATE membership_emails SET provider_id=?,
     accepted_at=CASE WHEN ? IS NOT NULL THEN unixepoch() END, next_attempt_at=unixepoch()+?
-    WHERE id=? AND attempts=?`,
+    WHERE id=? AND send_key=? AND attempts=?`,
     providerId ?? null,
     providerId ?? null,
     delay,
     row.id,
+    row.send_key,
     lease.attempts,
   ).run()
 }

@@ -1,7 +1,9 @@
+import { saveSignup } from './signups.js'
+import { removeRecord } from './removal.js'
 import { deliverMembershipEmails } from './membership-email.js'
 import { servePortrait, savePortrait } from './portraits.js'
 import { forget, remember, sessionHash } from './autofill.js'
-import { lookup, reissue } from './members.js'
+import { lookup, reissue, renew } from './members.js'
 import { issueChallenge } from './login-challenge.js'
 import { sendReset, updatePassword } from './passwords.js'
 import { login, authorize } from './auth.js'
@@ -168,7 +170,7 @@ async function api(request, env, url, ctx) {
       const showTrustees = can('trustees') || can('trustees', 'DELETE')
       const showCommittee = can('committee') || canAssign || canVacate
       if (can('events') || rosterKeys.length || showTrustees || showCommittee) {
-        const { events, trustees, committee, revision } = await catalog(db, true)
+        const { events, trustees, committee, revision } = await catalog(db, true, access.isSuperAdmin)
         if (can('events')) result.events = events
         else if (rosterKeys.length)
           result.signupEvents = events
@@ -190,7 +192,7 @@ async function api(request, env, url, ctx) {
         'Signups unavailable.',
         403,
       )
-      return json(await roster(db, rosterPath[1] === 'general' ? null : numberOf(rosterPath[1]), rosterKeys))
+      return json(await roster(db, rosterPath[1] === 'general' ? null : numberOf(rosterPath[1]), rosterKeys, access.isAdmin))
     }
     const mail = /^\/api\/admin\/memberships\/(\d+)\/emails$/.exec(path)
     if (method === 'POST' && mail) {
@@ -198,6 +200,14 @@ async function api(request, env, url, ctx) {
       requireThat(env.RESEND_API_KEY, 'Email is paused in this environment.', 503)
       await deliverMembershipEmails(env, numberOf(mail[1]))
       return json({ ok: true })
+    }
+    const renewal = /^\/api\/admin\/memberships\/(\d+)\/renew$/.exec(path)
+    if (method === 'POST' && renewal) {
+      check('members', 'READ')
+      check('members', 'WRITE')
+      const result = await renew(db, numberOf(renewal[1]), body)
+      notify(ctx, env, result.membershipId)
+      return json(result, 202)
     }
     const replacement = /^\/api\/admin\/memberships\/(\d+)\/reissue$/.exec(path)
     if (method === 'POST' && replacement) {
@@ -207,6 +217,17 @@ async function api(request, env, url, ctx) {
     }
     const member = /^\/api\/admin\/memberships\/(\d+)$/.exec(path)
     const event = /^\/api\/admin\/events\/(\d+)$/.exec(path)
+    const signup = /^\/api\/admin\/signups\/(rsvps|volunteers|pledges)(?:\/([a-f0-9]{32}))?$/.exec(path)
+    if (signup && ((method === 'POST' && !signup[2]) || (method === 'PUT' && signup[2]))) {
+      requireThat(access.isAdmin, 'Only administrators can add or edit signups.', 403)
+      const result = await saveSignup(db, signup[1], signup[2], body)
+      return json(result, method === 'POST' ? 201 : 200)
+    }
+    if (method === 'DELETE') {
+      if (signup?.[2]) return json(await removeRecord(db, access, signup[1], signup[2], body))
+      if (member) return json(await removeRecord(db, access, 'memberships', member[1], body))
+      if (event) return json(await removeRecord(db, access, 'events', event[1], body))
+    }
     if (method === 'PATCH' && member) {
       check('members', 'WRITE')
       const membershipId = numberOf(member[1])

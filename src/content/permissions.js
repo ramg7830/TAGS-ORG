@@ -1,5 +1,6 @@
 export const actions = ['READ', 'WRITE', 'DELETE']
-export const rosterFeatures = ['rsvps', 'volunteers', 'pledges']
+export const signupFeatures = ['rsvps', 'volunteers']
+export const rosterFeatures = [...signupFeatures, 'pledges']
 export const features = {
   members: 'Members',
   events: 'Events',

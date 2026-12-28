@@ -42,7 +42,7 @@ Run `npm run dev` for the local database migration and preview, or restart an al
 
 ## Staff sign-ins and permissions
 
-Both administrator roles retain all tools outside **User access**. In **User access**, an **Admin** can add staff, manage READ and WRITE, link portraits and send temporary passwords. A **Super-Admin** can also change DELETE permissions, revoke all access, delete sign-ins and grant or remove the Admin role. Staff cannot open this tab.
+Only a Super-Admin can permanently delete memberships, events and signups. In **User access**, an **Admin** can add staff, manage READ and WRITE, link portraits and send temporary passwords. A **Super-Admin** can also change DELETE permissions, revoke all access, delete sign-ins and grant or remove the Admin role. Staff cannot open this tab.
 
 Migration 0016 assigns Super-Admin to the verified `tags.stl@gmail.com` sign-in. On a new database, use that email with the administrator creation command to provision it. Other addresses receive Admin. The dashboard cannot grant Super-Admin.
 
@@ -56,9 +56,9 @@ Select permissions separately for each feature. Selecting all three gives full a
 
 | Feature | READ | WRITE | DELETE |
 | --- | --- | --- | --- |
-| Members | Applications, contact information, payment references and email status | Approve or decline by application number and retry queued mail. Replacing an autofill code also requires READ. | No deletion tool |
-| Events | All events, including drafts | Create events. Editing from the list also requires READ. | No deletion tool |
-| Event RSVPs, Volunteers, Contributions | Each list has a separate grant. Contributions includes general pledges. | Public forms only | No deletion tool |
+| Members | Applications, contact information, payment references and email status | Approve or decline by application number and retry queued mail. Renewals and replacement autofill codes also require READ. | Super-Admin only. Approved or declined terms |
+| Events | All events, including drafts | Create events. Editing from the list also requires READ. | Super-Admin only. Events and linked signups |
+| Event RSVPs, Volunteers, Contributions | Each list has a separate grant. Contributions includes general pledges. | Admin and Super-Admin only. Add or edit individual entries | Super-Admin only. Individual signups |
 | Executives Committee | View current roles | Assign or replace an officer | Clear an assignment |
 | Trustees | View trustees | Add a trustee. Updating photos from the list also needs access to that list. | Remove photos or trustees. Removing an officer also needs committee DELETE. |
 
@@ -67,6 +67,22 @@ Use **Edit access** to update staff permissions. A Super-Admin can choose **Gran
 To suspend a staff sign-in, a Super-Admin can clear all boxes and choose **Revoke access**. **Delete user** retires the sign-in and password, releases the login email for a new invitation and preserves historical records.
 
 **Email temporary password** sends a new temporary password to the saved sign-in address. Once delivery is accepted and the update succeeds, the old password, sessions and reset links stop working.
+
+## Managing signups
+
+Open **Signups** in the sidebar for **RSVPs** and **Volunteers**, then select the event. For pledges, open **Contribution pledges** in the sidebar and choose an event or **TAGS general fund**. Admins and Super-Admins can add entries for published, draft and past events. Select **Edit** in a row to change the contact, comments, attendee details, volunteer group or pledged amount. An edit applies to the selected signup only. Enter a full name, email or phone to see matching membership contacts. Choose **Use member** to fill the contact fields. A unique match on first name, last name, email and phone links automatically. If multiple Member IDs match all four fields, choose the intended ID. The form previews the link and the save confirmation shows the Member ID. Contacts without a match are saved as guests.
+
+**Affiliation** appears on volunteer signups and contribution pledges, including general fund pledges. A signup without a linked Member ID shows **Volunteer**. A linked member shows **Member** or **BOD**. TAGS shows **BOD** when the member has the Trustee role or their full name matches an active trustee, ignoring capitalization and extra spaces. The public trustee list has no Member IDs, so members who share a trustee’s full name can also match.
+
+Each contact can RSVP once per event and volunteer once per group. Closed groups stay visible on existing entries. Pledges record intent only. No money is collected.
+
+## Permanent deletion
+
+Only Super-Admins can use these controls, regardless of staff DELETE grants. Review the target and the records listed in the dialog, type `DELETE`, then choose **Permanently delete**. This cannot be undone.
+
+- Expand an approved term in **Members** or a declined application in **Membership approvals**. Deletion removes that application, family details, payments, receipts and queued email history. It leaves other terms intact. Deleting the last approved term retires the Member ID and autofill access and keeps existing signups as guest entries. Pending applications still require a decision.
+- Use **Delete signup** in **Signups** to remove one RSVP or volunteer signup. Use **Delete pledge** in **Contribution pledges** to remove one event or general fund pledge.
+- Use **Delete event** in **Events** to remove the event, its groups and all linked signups. The dialog lists the affected counts. Events with recorded donations must remain on file and can be unpublished. General fund pledges are independent.
 
 ## Member ID and public forms
 
@@ -87,24 +103,32 @@ Open the optional address section to include a mailing address. After submission
 
 Enter contact details directly on the membership application. On RSVP, volunteer and contribution forms, enter your Member ID, registered phone or email, then select **GET**. After a successful lookup, one detail works for 30 minutes in the same browser. Otherwise, confirm one other detail. For shared email and phone combinations, use your Member ID with either contact detail. Existing full codes still work. **Clear** resets the form. **Forget this browser** ends autofill on shared devices. The Zelle transaction ID and event-specific answers must be entered for each new submission.
 
-Members can skip **GET** and enter their first name, last name, email and phone directly. When all four details match one membership contact, TAGS saves the short Member ID with the submission. Admins see it under **Signups**. Other entries are saved as guests.
+Members can skip **GET** and enter their first name, last name, email and phone directly. When all four details match one membership contact, TAGS saves the short Member ID with the submission. Admins see it under **Signups** or **Contribution pledges**. Other entries are saved as guests.
 
-An administrator can replace a lost code from **Members → Approved → Replace autofill code** after verifying the person. Share the replacement privately. The previous full code immediately stops working. The short ID stays the same.
+An administrator can replace a lost code from **Members → expand the approved term → Replace autofill code** after verifying the person. Share the replacement privately. The previous full code immediately stops working. The short ID stays the same.
+
+## Managing memberships
+
+Use the left navigation in Admin to open **Members** (`/#admin/members`) or **Membership approvals** (`/#admin/approvals`). On small screens, open the menu above the page. The number beside approvals counts applications awaiting review.
+
+Members shows one row per pending or approved application. Search by name, ID, email or phone, combine status, year and type filters, and select a column heading to reverse its sort order. Expand a row to see contact, family and payment details. Approved applications show who approved them. Pending applications show email delivery status. Approved annual terms for the current or a later St. Louis year and approved lifetime memberships are Active. All other rows are Inactive and show **Pending** in the ID column.
+
+To renew any time, expand an approved annual term and choose **Renew membership**. Select an available later year (this year or next), check ages and family members, choose the plan and enter fresh payment details. Pending and approved terms already on file for that contact are excluded. Submit the renewal, then verify payment under **Membership approvals**. Approval keeps the existing Member ID and earlier records intact.
 
 ## Membership email setup
 
 New applications queue a receipt for the applicant and a review alert for `tags.stl@gmail.com`.
 
-After verifying the Zelle payment, select **Approve**, check the fee and applicant, then select **Confirm approval**. This records **Amount Received** under **Members → Approved**. Only the member receives the approval email, which includes the Member ID and approval reason. The reviewer stays on file. Zelle approval leaves payment bookkeeping separate.
+In **Membership approvals**, verify the Zelle payment, select **Approve**, check the fee and applicant, then select **Confirm approval**. This records **Amount Received** in the expanded **Members** row. Only the member receives the approval email, which includes the Member ID and approval reason. The reviewer stays on file. Zelle approval leaves payment bookkeeping separate.
 
-For **Cash at event**, the person collecting the full fee should open **Members → Pending review**, verify the applicant, event and amount, then choose **Approve → Confirm Cash Received & Approve**. Staff who can only write must also select the payment method. This records one settled payment with the approving account and time. **Members → Approved** shows the amount, receipt number, recipient and St. Louis time. The member receives the cash receipt and Member ID together in one approval email. Receipt numbers start at `CASH-2027-1001` for the 2027 membership year. Declining an application records no payment.
+For **Cash at event**, the person collecting the full fee should open **Membership approvals**, verify the applicant, event and amount, then choose **Approve → Confirm Cash Received & Approve**. Staff who can only write must also select the payment method. This records one settled payment with the approving account and time. The expanded **Members** row shows the amount, receipt number, recipient and St. Louis time. The member receives the cash receipt and Member ID together in one approval email. Receipt numbers start at `CASH-2027-1001` for the 2027 membership year. Declining an application records no payment.
 
-To decline a pending application, choose **Decline**, enter a reason of up to 500 characters, and choose **Confirm decline**. Both the applicant and TAGS receive the reason. Include only information you want the applicant to read. The TAGS alert also identifies the reviewing account, the member and the decision time. View the saved reason under **Members → Declined**.
+To decline a pending application, choose **Decline**, enter a reason of up to 500 characters, and choose **Confirm decline**. Both the applicant and TAGS receive the reason. Include only information you want the applicant to read. The TAGS alert also identifies the reviewing account, the member and the decision time. View the reviewer, reason and decision date under **Membership approvals → Declined applications**. Expand a row for contact, payment and review details.
 
 1. Add `telanganastl.org` in [Resend Domains](https://resend.com/domains). Publish the sending records Resend supplies in Cloudflare DNS and wait for verification. Keep existing inbound mail routing intact. The sender is `TAGS Membership <membership@telanganastl.org>`. Replies go to the TAGS Gmail inbox.
 2. Create a [Resend API key](https://resend.com/api-keys) with sending access limited to that domain. Save it as the `RESEND_API_KEY` repository secret in [GitHub Actions](https://github.com/ramg7830/TAGS-ORG/settings/secrets/actions). Keep keys out of source files and the frontend.
-3. Apply migrations through 0018 using `npm run db:remote` before publishing. The deployment from `main` installs the key as a Worker secret. If you add or rotate it after release, rerun the deployment. Without a key, the dashboard shows a warning and the Worker leaves mail queued.
-4. Open **Admin → Members** and refresh to check each email. “Accepted by email provider” means the provider accepted the request. Use [Resend logs](https://resend.com/emails) to check delivery or bounces. Check failed notifications manually.
+3. Apply migrations through 0019 using `npm run db:remote` before publishing. The deployment from `main` installs the key as a Worker secret. If you add or rotate it after release, rerun the deployment. Without a key, the dashboard shows a warning and the Worker leaves mail queued.
+4. Open **Admin → Membership approvals** and refresh to check pending application emails. “Accepted by email provider” means the provider accepted the request. Use [Resend logs](https://resend.com/emails) to check delivery or bounces for approval and decline emails. Check failed notifications manually.
 
 Local previews use a separate database and never inherit GitHub Actions secrets. `npm test` simulates delivery without contacting Resend. The [database guide](database/README.md) describes retries and expiration. Check [Resend limits](https://resend.com/pricing) before a large registration drive. Registration uses two emails, approval uses one and decline uses two.
 

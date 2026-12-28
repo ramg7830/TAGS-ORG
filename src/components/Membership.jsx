@@ -3,7 +3,7 @@ import { Plus, X } from 'lucide-react'
 import { duesCents, formatDues, genders, householdLimit, maxAge, plans, zelleRecipient } from '../content/membership'
 import { stLouisDate } from '../content/events'
 
-export function MembershipPlan({ plan, onChange }) {
+export function MembershipPlan({ plan, onChange, years }) {
   const [year] = useState(() => Number(stLouisDate().slice(0, 4)))
   return (
     <div className="wide membership-plan">
@@ -19,9 +19,10 @@ export function MembershipPlan({ plan, onChange }) {
       </label>
       <label>
         Membership year
-        <select name="year" required defaultValue={year}>
-          <option value={year}>{year}</option>
-          <option value={year + 1}>{year + 1}</option>
+        <select name="year" required defaultValue={years?.[0] ?? year}>
+          {(years ?? [year, year + 1]).map((value) => (
+            <option key={value} value={value}>{value}</option>
+          ))}
         </select>
       </label>
     </div>
@@ -40,7 +41,7 @@ export function PaymentMethod({ value, onChange }) {
   )
 }
 
-export function MembershipPayment({ plan, events, email }) {
+export function MembershipPayment({ plan, events, email, renewal = false }) {
   const [method, setMethod] = useState('zelle')
   const cash = method === 'cash'
   const fee = formatDues(duesCents[plan])
@@ -48,7 +49,11 @@ export function MembershipPayment({ plan, events, email }) {
     <>
       <PaymentMethod value={method} onChange={setMethod} />
       <p className="wide payment-instructions" id="payment-instructions" role="status" aria-atomic="true">
-        {cash ? (
+        {renewal ? (
+          <>Renewal fee · <strong>{fee}</strong> for {plans[plan]}.{' '}
+            {cash ? 'Confirm cash received on the Membership approvals page.' : 'Enter a new Zelle transaction ID.'}
+          </>
+        ) : cash ? (
           <>
             Please pay <strong>{fee}</strong> for {plans[plan]} to a TAGS representative at the event.
             We’ll approve your membership after verifying your cash payment.
@@ -85,15 +90,15 @@ export function MembershipPayment({ plan, events, email }) {
           />
         </label>
       )}
-      <p className="wide">
+      {!renewal && <p className="wide">
         {!cash && 'Use the transaction ID only. Never enter a card or bank account number. '}
         <a className="contact-help" href={'mailto:' + email}>Contact TAGS about dues</a>.
-      </p>
+      </p>}
     </>
   )
 }
 
-export function AgeGender({ prefix = '' }) {
+export function AgeGender({ prefix = '', person }) {
   return (
     <div className="wide age-gender">
       <label>
@@ -101,6 +106,7 @@ export function AgeGender({ prefix = '' }) {
         <input
           type="number"
           name={prefix + 'age'}
+          defaultValue={person?.age ?? ''}
           min="0"
           max={maxAge}
           step="1"
@@ -110,7 +116,7 @@ export function AgeGender({ prefix = '' }) {
       </label>
       <label>
         Gender
-        <select name={prefix + 'gender'} required defaultValue="">
+        <select name={prefix + 'gender'} required defaultValue={person?.gender || ''}>
           <option value="" disabled>
             Select gender
           </option>
@@ -123,9 +129,9 @@ export function AgeGender({ prefix = '' }) {
   )
 }
 
-export function FamilyMembers({ enabled }) {
-  const nextKey = useRef(0)
-  const [keys, setKeys] = useState([])
+export function FamilyMembers({ enabled, initial = [] }) {
+  const nextKey = useRef(initial.length)
+  const [keys, setKeys] = useState(() => initial.map((_, i) => i))
   const count = keys.length + 1
   return (
     <fieldset className="wide family-section" hidden={!enabled} disabled={!enabled}>
@@ -152,13 +158,13 @@ export function FamilyMembers({ enabled }) {
             <div className="tags-form">
               <label>
                 First name
-                <input name={prefix + 'firstName'} autoComplete="off" required maxLength={60} />
+                <input name={prefix + 'firstName'} defaultValue={initial[key]?.firstName} autoComplete="off" required maxLength={60} />
               </label>
               <label>
                 Last name
-                <input name={prefix + 'lastName'} autoComplete="off" required maxLength={60} />
+                <input name={prefix + 'lastName'} defaultValue={initial[key]?.lastName} autoComplete="off" required maxLength={60} />
               </label>
-              <AgeGender prefix={prefix} />
+              <AgeGender prefix={prefix} person={initial[key]} />
             </div>
           </fieldset>
         )

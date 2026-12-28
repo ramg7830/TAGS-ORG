@@ -2,8 +2,7 @@
 .record-actions,
 .panel-head,
 .record,
-.admin-top .wrap,
-.admin-main nav {
+.admin-top .wrap {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -253,26 +252,6 @@
 .admin-main h3 {
   font-size: 1.5rem;
 }
-.admin-main nav {
-  margin: 24px 0 0;
-  gap: 8px;
-}
-.admin-main nav button {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-weight: 650;
-  padding: 10px 16px;
-  border-radius: 7px;
-  color: var(--forest);
-}
-.admin-main nav button[aria-pressed='true'] {
-  background: var(--forest);
-  color: white;
-}
-.admin-main nav button:hover:not([aria-pressed='true']) {
-  background: #e4ebdf;
-}
 .admin-main :is(.problem, .notice) {
   margin-top: 16px;
 }
@@ -295,8 +274,7 @@
   margin: 18px 0 12px;
   font-size: 2.45rem;
 }
-.admin-panel > p,
-.roster-picker {
+.admin-panel > p {
   margin-top: 12px;
 }
 .panel-head,
@@ -373,10 +351,6 @@
 .record p {
   white-space: pre-line;
 }
-.roster {
-  margin-top: 32px;
-}
-.roster > p,
 .quiet {
   padding: 20px 0 0;
   font-style: italic;
@@ -385,14 +359,6 @@
   .tags-form {
     grid-template-columns: 1fr;
     gap: 13px;
-  }
-  .admin-main nav {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-  }
-  .admin-main nav button {
-    padding-inline: 10px;
-    font-size: 0.9rem;
   }
   .admin-top .brand-name > span {
     display: none;
@@ -425,12 +391,6 @@
   color: var(--forest);
   padding-left: 12px;
   border-left: 3px solid var(--gold);
-}
-@media (max-width: 380px) {
-  .admin-main nav button {
-    padding-inline: 7px;
-    gap: 6px;
-  }
 }
 .contact-fields {
   display: contents;
@@ -844,8 +804,6 @@
   }
 }
 @media (max-width: 640px) {
-  .admin-main nav button { overflow-wrap: anywhere; min-width: 0; }
-  .admin-main nav button svg { flex-shrink: 0; }
   .trustee-list {
     --diameter: 36px;
   }

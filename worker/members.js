@@ -1,3 +1,4 @@
+import { stLouisDate } from '../src/content/events.js'
 import { lookupDetail } from '../src/content/memberLookup.js'
 import { duesCents, genders, householdLimit, maxAge, plans } from '../src/content/membership.js'
 import { digest, field, hex, query, requireThat } from './common.js'
@@ -13,11 +14,11 @@ const eligible = `(
       OR EXISTS(SELECT 1 FROM user_roles r JOIN roles ON roles.id=r.role_id WHERE r.user_id=u.id AND roles.name='Member')
     )`
 
-const normalizedName = (name) => name.trim().normalize('NFC').replace(/\s+/g, ' ').toLowerCase()
+export const normalizedName = (name) => name.trim().normalize('NFC').replace(/\s+/g, ' ').toLowerCase()
 
 // A manual match is an internal attribution only. It never returns contact
 // details, starts an autofill session, or requires a private lookup code.
-export async function matchMember(db, first, last, email, phone, guestKey) {
+export async function matchMember(db, first, last, email, phone, guestKey, selectedRef) {
   const { results } = await query(
     db,
     `SELECT u.id AS userId,u.first_name,u.last_name,u.email,u.phone,u.guest_key,
@@ -36,7 +37,10 @@ export async function matchMember(db, first, last, email, phone, guestKey) {
       normalizedName(row.last_name) === normalizedName(last) &&
       lookupDetail(row.phone || '')?.value === digits,
   )
-  if (matches.length === 1) return { userId: matches[0].userId, memberRef: matches[0].memberRef }
+  // Only the admin editor can select a card, and all four fields must still match it.
+  const match = selectedRef ? matches.find((row) => row.memberRef === selectedRef)
+    : matches.length === 1 ? matches[0] : null
+  if (match) return { userId: match.userId, memberRef: match.memberRef }
 
   // A previous application can own the usual guest key even when the match is
   // ambiguous or the application was declined. Keep that guest separate.
@@ -173,7 +177,25 @@ function familyMembers({ plan, familyMembers = [] }) {
   })
 }
 
-export async function apply(db, body, person, key, contactQueries, today, comments) {
+// A renewal is a new application for the same verified contact, never an
+// edit to a previous term. The annual unique index also protects concurrent submissions.
+export async function renew(db, id, body) {
+  const source = await query(
+    db,
+    `SELECT m.user_id, m.membership_year, u.email
+     FROM memberships m JOIN users u ON u.id=m.user_id
+     WHERE m.id=? AND m.status='approved' AND m.membership_type<>'life'`,
+    id,
+  ).first()
+  requireThat(source, 'Choose an approved annual membership to renew.', 409)
+  requireThat(source.email, 'This member needs an email address before renewal.', 409)
+  requireThat(Number(body.year) > source.membership_year, 'Choose a later membership year.', 409)
+  const comments = field(body.comments, 'comments', 600, false)
+  // Keep the existing contact and mailing address. Never reuse a payment reference.
+  return apply(db, { ...body, address: null }, '?', source.user_id, [], stLouisDate(), comments, true)
+}
+
+export async function apply(db, body, person, key, contactQueries, today, comments, linkedMember) {
   const family = familyMembers(body)
   const { age, gender } = demographics(body)
   const currentYear = Number(today.slice(0, 4))
@@ -210,9 +232,11 @@ export async function apply(db, body, person, key, contactQueries, today, commen
         : []),
       query(
         db,
-        `INSERT INTO memberships(user_id,membership_type,membership_year,comments,submitted_at,
+        `INSERT INTO memberships(id,user_id,membership_type,membership_year,comments,submitted_at,
           payment_method,cash_event,payment_transaction_id,address_id,linked_member,applicant_age,applicant_gender,amount_due_cents)
-          VALUES (${person},?,?,?,unixepoch(),?,?,?,${addressId},?,?,?,?) RETURNING id`,
+          VALUES (
+            (SELECT max(highest,coalesce((SELECT max(id) FROM memberships),0))+1 FROM retired_numbers WHERE kind='memberships'),
+            ${person},?,?,?,unixepoch(),?,?,?,${addressId},?,?,?,?) RETURNING id`,
         key,
         body.plan,
         Number(year),
@@ -221,7 +245,7 @@ export async function apply(db, body, person, key, contactQueries, today, commen
         cashEvent,
         transactionId,
         ref,
-        Number(!!body.memberId?.trim()),
+        Number(linkedMember),
         age,
         gender,
         duesCents[body.plan],

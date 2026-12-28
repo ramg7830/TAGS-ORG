@@ -19,10 +19,10 @@ const selected = new URLSearchParams(location.search).get('event')
 
 function adminRoute(id = 0) {
   const hash = location.hash
-  if (hash === '#admin') return { id, mode: 'login' }
   if (hash === '#admin/setup') return { id, mode: 'setup' }
   if (hash.startsWith('#admin/reset/')) return { id, mode: 'reset', token: hash.slice('#admin/reset/'.length) }
-  return null
+  const page = /^#admin(?:\/([a-z-]+))?$/.exec(hash)
+  return page ? { id, mode: 'login', page: page[1] || 'members' } : null
 }
 
 export default function App() {
@@ -39,7 +39,11 @@ export default function App() {
   useEffect(() => {
     const change = (event) => {
       setDialog(null)
-      setAdmin(adminRoute(event.timeStamp))
+      const next = adminRoute(event.timeStamp)
+      // Keep the signed-in dashboard mounted when navigating between its pages.
+      setAdmin((previous) => previous?.mode === 'login' && next?.mode === 'login'
+        ? { ...next, id: previous.id }
+        : next)
     }
     window.addEventListener('hashchange', change)
     return () => window.removeEventListener('hashchange', change)
@@ -82,7 +86,9 @@ export default function App() {
         key={admin.id}
         organization={organization}
         entry={admin}
-        clearEntry={() => setAdmin({ id: admin.id, mode: 'login' })}
+        clearEntry={() => {
+          if (admin.mode !== 'login') setAdmin({ id: admin.id, mode: 'login', page: 'members' })
+        }}
       />
     )
   if (kind)
