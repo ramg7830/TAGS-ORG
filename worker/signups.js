@@ -1,5 +1,5 @@
 import { field, numberOf, query, requireThat } from './common.js'
-import { manualContact, pledgeCents } from './community.js'
+import { manualContact, pledgeCents, signupBatch, volunteerGroups } from './community.js'
 
 const tables = { rsvps: 'event_rsvps', volunteers: 'volunteers', pledges: 'contribution_pledges' }
 const stale = 'This signup or event changed. Refresh the list and try again.'
@@ -25,20 +25,25 @@ export async function saveSignup(db, kind, signupKey, body) {
   ).first()
   requireThat(!signupKey || original, stale, 409)
 
+  let groupIds
   const values = { comments: field(body.comments, 'comments', 600, false) }
   if (kind === 'rsvps') {
     values.attendee_count = numberOf(body.attendees, 100)
     requireThat(typeof body.bringing === 'boolean' || body.bringing == null)
     values.bringing_bathukamma = event.asks_bathukamma ? Number(body.bringing === true) : null
   } else if (kind === 'volunteers') {
-    const groupId = numberOf(body.groupId)
-    // A closed group can be kept when correcting an existing entry.
-    if (original?.event_volunteer_group_id !== groupId) {
-      requireThat(await query(db,
-        'SELECT 1 FROM event_volunteer_groups WHERE id=? AND event_id=? AND is_open=1', groupId, eventId,
-      ).first(), 'Choose an open volunteer group for this event.', 409)
+    if (!original) groupIds = await volunteerGroups(db, body, eventId, 409)
+    else {
+      requireThat(body.groupIds === undefined, 'Edit one volunteer assignment at a time.')
+      const groupId = numberOf(body.groupId)
+      // A closed group can be kept when correcting an existing entry.
+      if (original.event_volunteer_group_id !== groupId) {
+        requireThat(await query(db,
+          'SELECT 1 FROM event_volunteer_groups WHERE id=? AND event_id=? AND is_open=1', groupId, eventId,
+        ).first(), 'Choose an open volunteer group for this event.', 409)
+      }
+      values.event_volunteer_group_id = groupId
     }
-    values.event_volunteer_group_id = groupId
   } else {
     values.amount_cents = pledgeCents(body)
     if (!original) {
@@ -80,6 +85,12 @@ export async function saveSignup(db, kind, signupKey, body) {
     if (!reuse) batch.push(query(db,
       'DELETE FROM users WHERE id=(SELECT id FROM unused_guests WHERE id=?)', original.user_id,
     ))
+  } else if (groupIds) {
+    for (const id of groupIds) batch.push(query(db,
+      `INSERT INTO volunteers(user_id,member_id,comments,event_volunteer_group_id)
+       SELECT ${contact.person},?,?,? WHERE ${guard} RETURNING user_id`,
+      ...args, id, ...guardArgs,
+    ))
   } else {
     batch.push(query(db,
       `INSERT INTO ${table}(user_id,member_id,${fields.join(',')})
@@ -91,13 +102,7 @@ export async function saveSignup(db, kind, signupKey, body) {
   if (writeIndex) batch.push(query(db,
     'DELETE FROM users WHERE guest_key=? AND id IN (SELECT id FROM unused_guests WHERE id=users.id)', contact.key,
   ))
-  try {
-    const result = await db.batch(batch)
-    requireThat(result[writeIndex].results.length, stale, 409)
-    return { ok: true, memberRef: contact.memberRef }
-  } catch (error) {
-    if (/UNIQUE constraint failed: (event_rsvps|volunteers|contribution_pledges)\./i.test(error.message))
-      requireThat(false, 'This signup is already on file. Refresh the list to see it.', 409)
-    throw error
-  }
+  const result = await signupBatch(db, batch)
+  requireThat(result[writeIndex].results.length, stale, 409)
+  return { ok: true, memberRef: contact.memberRef }
 }

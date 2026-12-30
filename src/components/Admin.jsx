@@ -343,13 +343,15 @@ export default function Admin({ organization, entry, clearEntry }) {
           <>
             <div className="panel-head admin-heading">
               <h1>Administration</h1>
-              <button className="text-link" disabled={busy} onClick={() => {
-                setNotice('')
-                setError('')
-                setChanging(true)
-              }}>
-                <KeyRound size={16} /> Change password
-              </button>
+              {!data.isSuperAdmin && (
+                <button className="text-link" disabled={busy} onClick={() => {
+                  setNotice('')
+                  setError('')
+                  setChanging(true)
+                }}>
+                  <KeyRound size={16} /> Change password
+                </button>
+              )}
               <button
                 className="text-link"
                 disabled={busy}

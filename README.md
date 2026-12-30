@@ -29,8 +29,10 @@ See the [database and API guide](database/README.md) for endpoint behavior, admi
 ## Passwords and account recovery
 
 - **First sign-in** — Use the setup link, sign-in email and temporary password from the TAGS welcome email. Choose and confirm a personal password before opening the dashboard. The temporary password expires after 24 hours.
-- **Change password** — Any signed-in user can select **Change password** beside the Administration heading. Enter your current password or existing sign-in key, then choose and confirm the new password.
+- **Change password** — Admins and staff can select **Change password** beside the Administration heading. Enter your current password or existing sign-in key, then choose and confirm the new password.
 - **Forgot password?** — Request a link from the sign-in page. Eligible accounts receive a single-use link valid for 30 minutes. Use this option if a temporary password has expired.
+
+The Super-Admin keeps the existing password or sign-in key. Nobody can change it through the dashboard, setup, a recovery link or the operator rotation command. Forgot password sends no email for this role. Keep the credential in a password manager.
 
 New passwords must have at least 8 characters, including a number and a special character such as `!`, `@` or `#`. Spaces are allowed but do not count as special characters. The maximum is 128 UTF-8 bytes. Password changes sign the account out on all devices and invalidate previous reset links. Sign in again with the new password.
 
@@ -42,7 +44,7 @@ Run `npm run dev` for the local database migration and preview, or restart an al
 
 ## Staff sign-ins and permissions
 
-Only a Super-Admin can permanently delete memberships, events and signups. In **User access**, an **Admin** can add staff, manage READ and WRITE, link portraits and send temporary passwords. A **Super-Admin** can also change DELETE permissions, revoke all access, delete sign-ins and grant or remove the Admin role. Staff cannot open this tab.
+Only a Super-Admin can remove trustees or permanently delete memberships, events and signups. In **User access**, an **Admin** can add staff, manage READ and WRITE, link portraits and send temporary passwords. A **Super-Admin** can also change DELETE permissions, revoke all access, delete sign-ins and grant or remove the Admin role. Staff cannot open this tab.
 
 Migration 0016 assigns Super-Admin to the verified `tags.stl@gmail.com` sign-in. On a new database, use that email with the administrator creation command to provision it. Other addresses receive Admin. The dashboard cannot grant Super-Admin.
 
@@ -60,7 +62,7 @@ Select permissions separately for each feature. Selecting all three gives full a
 | Events | All events, including drafts | Create events. Editing from the list also requires READ. | Super-Admin only. Events and linked signups |
 | Event RSVPs, Volunteers, Contributions | Each list has a separate grant. Contributions includes general pledges. | Admin and Super-Admin only. Add or edit individual entries | Super-Admin only. Individual signups |
 | Executives Committee | View current roles | Assign or replace an officer | Clear an assignment |
-| Trustees | View trustees | Add a trustee. Updating photos from the list also needs access to that list. | Remove photos or trustees. Removing an officer also needs committee DELETE. |
+| Trustees | View trustees | Add a trustee. Updating photos from the list also needs access to that list. | Remove photos. Only a Super-Admin can remove a trustee. |
 
 Use **Edit access** to update staff permissions. A Super-Admin can choose **Grant Admin** on a staff account. **Remove Admin** restores the saved staff permissions. With no saved permissions the user loses access. Role changes end active sessions.
 
@@ -80,7 +82,9 @@ Open **Signups** in the sidebar for **RSVPs** and **Volunteers**, then select th
 
 **Affiliation** appears on volunteer signups and contribution pledges, including general fund pledges. A signup without a linked Member ID shows **Volunteer**. A linked member shows **Member** or **BOD**. TAGS shows **BOD** when the member has the Trustee role or their full name matches an active trustee, ignoring capitalization and extra spaces. The public trustee list has no Member IDs, so members who share a trustee’s full name can also match.
 
-Each contact can RSVP once per event and volunteer once per group. Closed groups stay visible on existing entries. Pledges record intent only. No money is collected.
+Guests and members can RSVP once per event and volunteer once per group. A matching email, phone number or first and last name pair counts as a repeat within that event or group. Select several groups at signup to create one entry per group. If any group conflicts, no new entries are saved. Select just the new groups and try again. Closed groups stay visible on existing entries.
+
+Guests and members can pledge any number of times for the same event. Choose **Make another contribution** on the receipt for a fresh pledge. Pledges record intent only. No money is collected.
 
 ## Permanent deletion
 
@@ -107,7 +111,9 @@ Family Annual costs $50 and Single Annual costs $25. Choose **Zelle** (the defau
 
 Open the optional address section to include a mailing address. After submission, the applicant sees a thank-you message. The first approval assigns a Member ID such as `TAGS-2027-AR1000` for Anu Rao. The year comes from the application. Numbers begin at 1000 for each year and follow approval order. Renewals keep the same ID.
 
-New members use **Membership registration** at `/membership`. Returning members open the personal `/renew` link in their reminder and enter the Member ID from their approval email. The link is valid for 14 St. Louis calendar days including the day it was sent, or until the selected year closes. If the link is missing or expired, request a new reminder.
+New members use **Membership registration** at `/membership`. Each primary applicant must have a unique email, phone number and first and last name combination across pending and approved applications for all years. A declined application alone does not prevent reapplying.
+
+Returning members open the personal `/renew` link in their reminder and enter the Member ID from their approval email. The link is valid for 14 St. Louis calendar days including the day it was sent, or until the selected year closes. If the link is missing or expired, request a new reminder.
 
 The renewal form loads the primary contact and previous plan and selects the year from the reminder. Confirm the plan, enter current ages, gender and family details, and provide new payment information. Contact TAGS for any corrections to the saved contact details. A submission appears as **Renewal** under **Membership approvals**. The usual payment checks, approval or decline, notifications and cash receipts apply. Approval keeps the same Member ID.
 
@@ -143,7 +149,7 @@ To decline a pending application, choose **Decline**, enter a reason of up to 50
 
 1. Add `telanganastl.org` in [Resend Domains](https://resend.com/domains). Publish the sending records Resend supplies in Cloudflare DNS and wait for verification. Keep existing inbound mail routing intact. The sender is `TAGS Membership <membership@telanganastl.org>`. Replies go to the TAGS Gmail inbox.
 2. Create a [Resend API key](https://resend.com/api-keys) with sending access limited to that domain. Save it as the `RESEND_API_KEY` repository secret in [GitHub Actions](https://github.com/ramg7830/TAGS-ORG/settings/secrets/actions). Keep keys out of source files and the frontend.
-3. Apply migrations through 0019 using `npm run db:remote` before publishing. The deployment from `main` installs the key as a Worker secret. If you add or rotate it after release, rerun the deployment. Without a key, the dashboard shows a warning and the Worker leaves mail queued.
+3. Apply migrations through 0021 using `npm run db:remote` before publishing. The deployment from `main` installs the key as a Worker secret. If you add or rotate it after release, rerun the deployment. Without a key, the dashboard shows a warning and the Worker leaves mail queued.
 4. Open **Admin → Membership approvals** and refresh to check pending application emails. “Accepted by email provider” means the provider accepted the request. Use [Resend logs](https://resend.com/emails) to check delivery or bounces for approval and decline emails. Check failed notifications manually.
 
 Local previews use a separate database and never inherit GitHub Actions secrets. `npm test` simulates delivery without contacting Resend. The [database guide](database/README.md) describes retries and expiration. Check [Resend limits](https://resend.com/pricing) before a large registration drive. Registration uses two emails, approval uses one and decline uses two.
@@ -170,7 +176,7 @@ Admins publish events, trustees and officer assignments from the dashboard. Othe
 | What to change | Where and how |
 | --- | --- |
 | Organization, contact and social links | [organization.js](src/content/organization.js) holds the identity, welcome text, email, location and `socials`. Add verified entries as `{ name, url }`. Also update the no-script email and metadata in [index.html](index.html). |
-| Team | Use **Admin → Trustees** to add or remove a trustee. Removal opens any office the person holds. Re-adding the same name restores the previous photo if one remains. Use **Executives Committee** to assign offices. |
+| Team | Use **Admin → Trustees** to add a trustee. Only a Super-Admin can remove a trustee, which opens any office the person holds. Re-adding the same name restores the previous photo if one remains. Use **Executives Committee** to assign offices. |
 | Profile photos | Under **Trustees**, select **Upload photo** or **Edit photo**. Choose a JPG, PNG or WebP file up to 10 MB, adjust the crop and select **Save photo**. For a new trustee, select **Use photo** and then **Add trustee**. See the [portrait guide](src/portraits/README.md). |
 | Membership | Set plan names, fees in cents and the Zelle recipient in [membership.js](src/content/membership.js). Set the description, email subject and benefits in [organization.js](src/content/organization.js). |
 | Events | Use Admin → Events. Save as a draft or publish to open the forms. Dates use St. Louis time. An event stays open until the end of its date. Removing a group hides it from new signups and retains previous volunteers. |

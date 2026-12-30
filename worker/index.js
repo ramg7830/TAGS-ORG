@@ -260,8 +260,8 @@ async function api(request, env, url, ctx) {
     }
     const trustee = /^\/api\/admin\/trustees\/([a-z0-9-]+)$/.exec(path)
     if (method === 'DELETE' && trustee) {
-      check('trustees', 'DELETE')
-      await removeTrustee(db, trustee[1], body, session.user_id, canVacate)
+      requireThat(access.isSuperAdmin, 'Only a Super-Admin can remove a trustee.', 403)
+      await removeTrustee(db, trustee[1], body, session.user_id)
       return json({ ok: true })
     }
     if (route === 'PUT /api/admin/offices') {

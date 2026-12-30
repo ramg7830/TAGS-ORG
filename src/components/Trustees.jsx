@@ -16,8 +16,7 @@ export default function Trustees({ data, save, busy }) {
     confirmation.current?.scrollIntoView({ block: 'nearest' })
   }, [removing])
   const write = allowed(data.permissions, 'trustees', 'WRITE')
-  const removeAllowed = allowed(data.permissions, 'trustees', 'DELETE')
-  const vacate = allowed(data.permissions, 'committee', 'DELETE')
+  const removePhoto = allowed(data.permissions, 'trustees', 'DELETE')
   const offices = new Map((data.committee || data.publicOffices || []).map(({ id, role }) => [id, role]))
 
   function updatePhoto(next) {
@@ -55,7 +54,7 @@ export default function Trustees({ data, save, busy }) {
     <>
       {editing && (
         <TrusteePhoto
-          allowRemove={!editing.id || removeAllowed}
+          allowRemove={!editing.id || removePhoto}
           removeOnly={!write}
           person={editing}
           onDismiss={() => setEditing(null)}
@@ -101,7 +100,7 @@ export default function Trustees({ data, save, busy }) {
       <ul className="trustee-list" aria-label="Current trustees">
         {data.trustees?.map((person) => {
           const role = offices.get(person.id)
-          const confirming = removing === person.id
+          const confirming = data.isSuperAdmin && removing === person.id
           return (
             <li key={person.id}>
               <Portrait member={person} />
@@ -138,7 +137,7 @@ export default function Trustees({ data, save, busy }) {
                 </div>
               ) : (
                 <div className="trustee-actions">
-                  {(write || (removeAllowed && person.photo)) && (
+                  {(write || (removePhoto && person.photo)) && (
                     <button
                       type="button"
                       className="trustee-photo-button"
@@ -159,7 +158,7 @@ export default function Trustees({ data, save, busy }) {
                       {!write ? 'Remove photo' : person.photo ? 'Edit photo' : 'Upload photo'}
                     </button>
                   )}
-                  {removeAllowed && (!role || vacate) && (
+                  {data.isSuperAdmin && (
                     <button
                       type="button"
                       className="remove-trustee"

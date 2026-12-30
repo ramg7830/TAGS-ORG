@@ -55,7 +55,7 @@ function GrantTable({ value, change, busy, isSuperAdmin }) {
       </p>
       <p className="access-hint">
         Staff can view signup lists with READ. Only Admins and Super-Admins can add or edit signups.
-        {isSuperAdmin && ' DELETE applies to trustees, photos and committee seats.'}
+        Only Super-Admins can remove trustees.
       </p>
       <details className="access-help">
         <summary>What can each permission do?</summary>
@@ -65,8 +65,7 @@ function GrantTable({ value, change, busy, isSuperAdmin }) {
         </p>
         {isSuperAdmin && (
           <p>
-            DELETE allows removing trustees, photos and committee assignments. Removing an officer from Trustees
-            also requires committee DELETE.
+            Trustees DELETE allows staff to remove photos. Executives Committee DELETE allows staff to clear office assignments.
           </p>
         )}
         <p>

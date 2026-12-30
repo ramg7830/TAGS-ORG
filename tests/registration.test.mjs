@@ -20,7 +20,7 @@ test('public forms and personal renewal links render without crypto.randomUUID',
   Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true })
   t.after(() => { delete crypto.randomUUID })
   const year = Number(stLouisDate().slice(0, 4))
-  const events = [{ id: 7, title: 'Celebration', date: '2099-05-01', groups: [{ id: 1, name: 'Food' }] }]
+  const events = [{ id: 7, title: 'Celebration', date: '2099-05-01', groups: [{ id: 1, name: 'Food' }, { id: 2, name: 'Setup' }] }]
   assert.deepEqual(Object.values(forms).map((form) => form.path), ['/membership', '/renew', '/volunteer', '/rsvp', '/contribute'])
   assert.equal(formKind('/'), undefined)
   for (const [kind, { path, title }] of Object.entries(forms)) {
@@ -50,6 +50,11 @@ test('public forms and personal renewal links render without crypto.randomUUID',
       assert.doesNotMatch(html, /name="cashEvent"/)
     } else {
       assert.match(html, /value="7" selected=""/)
+      if (kind === 'volunteers') {
+        assert.match(html, /<legend>Volunteer groups<\/legend>/)
+        assert.equal(html.match(/type="checkbox"[^>]*name="groupIds"/g)?.length, 2)
+        assert.match(html, /Choose one or more groups/)
+      }
     }
   }
 })
@@ -340,4 +345,26 @@ test('signup suggestions combine renewal years, skip unapproved terms and disamb
   const duplicates = signupMembers([member, { ...member, memberRef: 'TAGS-2026-AR1002' }])
   assert.equal(memberSuggestions(duplicates, member).ambiguous, true)
   assert.equal(memberSuggestions(duplicates, member, member.memberRef).linked.memberRef, member.memberRef)
+})
+
+test('only the Super-Admin sees trustee removal controls even with full delegated permissions', async (t) => {
+  const vite = await createServer({
+    configFile: false,
+    esbuild: { jsx: 'automatic' },
+    server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { default: Trustees } = await vite.ssrLoadModule('/src/components/Trustees.jsx')
+  const trustees = [{ id: 'one', name: 'Example Trustee', photo: '/photo.jpg' }, { id: 'two', name: 'Another Trustee' }]
+  const permissions = { trustees: ['READ', 'WRITE', 'DELETE'], committee: ['READ', 'WRITE', 'DELETE'] }
+  const view = (isAdmin, isSuperAdmin) => renderToStaticMarkup(createElement(Trustees, {
+    data: { isAdmin, isSuperAdmin, trustees, committee: [{ id: 'one', role: 'President' }], permissions },
+  }))
+  for (const html of [view(false, false), view(true, false)]) {
+    assert.doesNotMatch(html, /remove-trustee|Confirm removal/)
+    assert.match(html, /Edit photo for Example Trustee/)
+    assert.match(html, /Add trustee/)
+  }
+  assert.equal(view(true, true).match(/class="remove-trustee"/g)?.length, 2)
 })

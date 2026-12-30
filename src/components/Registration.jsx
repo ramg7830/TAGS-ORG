@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Check, CalendarDays } from 'lucide-react'
 import { Address, addressFields, ForgetAutofill, MemberLookup } from './MemberId'
 import { Brand } from './Header'
 import { forms } from '../content/forms'
+import VolunteerGroups from './VolunteerGroups'
 import { api, pledgeRequestId } from '../api'
 import { AgeGender, collectFamily, FamilyMembers, MembershipPayment, MembershipPlan } from './Membership'
 import { eventDateLabel, stLouisDate, upcomingEvents } from '../content/events'
@@ -26,7 +27,7 @@ const messages = {
   volunteers: [
     'Sign up to volunteer',
     'Thank you for volunteering',
-    'The organizing team can now contact you about your group.',
+    'The organizing team can now contact you about your selected groups.',
   ],
   pledges: [
     'Submit pledge',
@@ -126,7 +127,9 @@ export default function Registration({ kind, selected, events, organization, loa
   async function submit(e) {
     e.preventDefault()
     if (busy || looking || missingEvent) return
-    const data = Object.fromEntries(new FormData(e.currentTarget))
+    const form = new FormData(e.currentTarget)
+    const data = Object.fromEntries(form)
+    if (volunteer) data.groupIds = form.getAll('groupIds')
     if (renewal) {
       data.memberId = profile.memberId
       data.invite = renewalLink.invite
@@ -169,6 +172,11 @@ export default function Registration({ kind, selected, events, organization, loa
           <Check size={48} aria-hidden="true" />
           <h1>{success}</h1>
           <p>{message}</p>
+          {pledge && (
+            <a className="text-link" href={forms.pledges.path + (eventId ? '?event=' + eventId : '')}>
+              Make another contribution
+            </a>
+          )}
           {!member && profile && <ForgetAutofill />}
           <a ref={receipt} className="button button-green" href="/">
             Done
@@ -216,6 +224,12 @@ export default function Registration({ kind, selected, events, organization, loa
                     If your contact details have changed, <a className="contact-help" href={'mailto:' + email}>contact TAGS</a>.</p>
                 </div>
               )}
+              {kind === 'memberships' && (
+                <p className="wide">
+                  We check the primary applicant’s email, phone number and full name for duplicates.
+                  Already a member? Use your renewal link or <a className="contact-help" href={'mailto:' + email}>contact TAGS</a>.
+                </p>
+              )}
               {member && <MembershipPlan plan={plan} onChange={setPlan} years={renewal ? [profile.year] : undefined} />}
               {!member && (
                 <label className="wide">
@@ -247,19 +261,7 @@ export default function Registration({ kind, selected, events, organization, loa
                   {current.venue && ' · ' + current.venue}
                 </p>
               )}
-              {volunteer && (
-                <label className="wide">
-                  Volunteer group
-                  <select key={eventId} name="groupId" required disabled={!current} defaultValue="">
-                    <option value="">{current ? 'Choose a group' : 'Choose an event first'}</option>
-                    {current?.groups.map((g) => (
-                      <option value={g.id} key={g.id}>
-                        {g.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
+              {volunteer && current && <VolunteerGroups key={eventId} groups={current.groups} />}
               {pledge && (
                 <>
                   <label className="wide">
@@ -356,7 +358,8 @@ export default function Registration({ kind, selected, events, organization, loa
               </label>
               <p className="wide">
                 Your contact information is visible to TAGS administrators.{' '}
-                {!pledge && !member && 'Only your first entry is saved. Email TAGS for changes.'}
+                {kind === 'rsvps' && 'Please RSVP once per event. Email TAGS for changes.'}
+                {volunteer && 'Email TAGS to change a previous signup.'}
               </p>
               {error && (
                 <p className="wide problem" role="alert">

@@ -4,7 +4,7 @@ import { emailTemporaryPassword } from './signin-email.js'
 import { query, requireThat, field, emailOf, numberOf } from './common.js'
 
 const roleIds = 'SELECT user_id FROM user_roles JOIN roles ON roles.id=role_id WHERE roles.name'
-const superIds = `${roleIds}='Super-Admin'`
+export const superIds = `${roleIds}='Super-Admin'`
 const adminIds = `${roleIds} IN ('Admin','Super-Admin')`
 export const portalIds = `${adminIds} UNION SELECT user_id FROM staff_access WHERE permissions<>'{}'`
 

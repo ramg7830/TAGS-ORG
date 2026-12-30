@@ -1,10 +1,11 @@
 import { passwordError } from '../src/login.js'
-import { portalIds } from './access.js'
+import { portalIds, superIds } from './access.js'
 import { digest, emailOf, hex, json, query, requireThat } from './common.js'
 import { emailResetLink } from './signin-email.js'
 import { openLogin } from './login-challenge.js'
 
 const enabled = `verified_at IS NOT NULL AND disabled_at IS NULL AND user_id IN (${portalIds})`
+const canChangePassword = `${enabled} AND user_id NOT IN (${superIds})`
 const randomHex = (size) => hex(crypto.getRandomValues(new Uint8Array(size)))
 
 // Only user-chosen passwords use this format. Old keys and random temporary
@@ -22,7 +23,8 @@ async function passwordHash(password, salt = randomHex(16)) {
 
 export async function verifyPassword(db, email, password) {
   const account = await query(db,
-    `SELECT user_id,password_hash FROM user_accounts WHERE login_email=? AND ${enabled}`, email,
+    `SELECT user_id,password_hash,user_id IN (${superIds}) AS superAdmin
+     FROM user_accounts WHERE login_email=? AND ${enabled}`, email,
   ).first()
   const [kind, parameter] = account?.password_hash.split(':') ?? []
   let candidate
@@ -37,7 +39,12 @@ export async function verifyPassword(db, email, password) {
     candidate = await passwordHash(password, parameter)
   }
   if (!account || candidate !== account.password_hash) return null
-  return { id: account.user_id, hash: candidate, temporary: kind === 'temporary-v1' }
+  return {
+    id: account.user_id,
+    hash: candidate,
+    temporary: kind === 'temporary-v1',
+    isSuperAdmin: Boolean(account.superAdmin),
+  }
 }
 
 export async function sendReset(env, email) {
@@ -48,7 +55,7 @@ export async function sendReset(env, email) {
   const row = await query(db,
     `INSERT INTO auth_tokens(user_id,purpose,token_hash,expires_at)
      SELECT a.user_id,'reset_password',?,unixepoch()+1800 FROM user_accounts a
-     WHERE login_email=? AND ${enabled}
+     WHERE login_email=? AND ${canChangePassword}
        AND NOT EXISTS (SELECT 1 FROM auth_tokens t WHERE t.user_id=a.user_id
          AND t.purpose='reset_password' AND t.issued_at>unixepoch()-60)
      RETURNING id`, hash, email,
@@ -64,7 +71,7 @@ export async function sendReset(env, email) {
 
 const resetOwner = `SELECT user_id FROM auth_tokens
   WHERE token_hash=? AND purpose='reset_password' AND consumed_at IS NULL AND revoked_at IS NULL
-  AND issued_at<=unixepoch() AND expires_at>unixepoch()`
+  AND issued_at<=unixepoch() AND expires_at>unixepoch() AND user_id NOT IN (${superIds})`
 const invalidLink = 'This link is invalid or expired. Request another password reset.'
 
 export async function updatePassword(request, env, body, path, session) {
@@ -89,6 +96,7 @@ export async function updatePassword(request, env, body, path, session) {
     } else {
       requireThat(account && account.id === session.user_id, 'Check your current password.')
     }
+    requireThat(!account.isSuperAdmin, 'Super-Admin passwords cannot be changed.', 403)
     requireThat(key !== newPassword, 'Choose a different password.')
     where = 'user_id=? AND password_hash=?'
     params = [account.id, account.hash]
@@ -101,7 +109,7 @@ export async function updatePassword(request, env, body, path, session) {
   // The existing invalidate_account_access trigger ends sessions and revokes
   // every outstanding link, including this one, in the same SQL statement.
   const changed = await query(db,
-    `UPDATE user_accounts SET password_hash=? WHERE ${where} AND ${enabled} RETURNING user_id`,
+    `UPDATE user_accounts SET password_hash=? WHERE ${where} AND ${canChangePassword} RETURNING user_id`,
     await passwordHash(newPassword), ...params,
   ).first()
   requireThat(changed, reset ? invalidLink : 'Account changed. Sign in again.')

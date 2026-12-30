@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Pencil, Plus } from 'lucide-react'
+import VolunteerGroups from './VolunteerGroups'
 import { api, pledgeRequestId } from '../api'
 import { eventDateLabel, stLouisDate } from '../content/events'
 import { isActiveTerm } from '../content/directory'
@@ -48,6 +49,7 @@ function SignupEditor({ kind, event, row, close, busy, save, error, memberships 
       body.linkMemberRef = linked.memberRef
       body.memberSelected = selectedRef === linked.memberRef
     }
+    if (kind === 'volunteers' && !row) body.groupIds = form.getAll('groupIds')
     if (kind === 'rsvps') body.bringing = form.has('bringing')
     if (kind === 'pledges' && !row) {
       requestId.current ??= pledgeRequestId()
@@ -118,7 +120,8 @@ function SignupEditor({ kind, event, row, close, busy, save, error, memberships 
             )}
           </>
         )}
-        {kind === 'volunteers' && (
+        {kind === 'volunteers' && !row && <VolunteerGroups groups={groups} />}
+        {kind === 'volunteers' && row && (
           <label className="wide">Volunteer group
             <select name="groupId" required defaultValue={row?.group_id ?? ''}>
               <option value="" disabled>Select a group</option>

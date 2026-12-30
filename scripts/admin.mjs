@@ -26,7 +26,10 @@ function sql(command) {
   return JSON.parse(output).at(-1).results
 }
 const where = `login_email='${email}'`
-const existing = sql(`SELECT user_id FROM user_accounts WHERE ${where}`)
+const protectedRole = `user_id IN (SELECT user_id FROM user_roles JOIN roles ON roles.id=role_id WHERE name='Super-Admin')`
+const existing = sql(`SELECT user_id,${protectedRole} AS protected FROM user_accounts WHERE ${where}`)
+if (action !== 'disable' && existing[0]?.protected)
+  throw Error('Super-Admin passwords cannot be changed.')
 if (action === 'create' && existing.length) throw Error('Account exists. Use rotate to replace the key.')
 if (action !== 'create' && !existing.length) throw Error('Account does not exist.')
 const admin = `user_id IN (SELECT user_id FROM user_roles JOIN roles ON role_id=roles.id WHERE name IN ('Admin','Super-Admin'))`
@@ -53,7 +56,7 @@ if (action === 'disable') {
          SELECT user_id,roles.id FROM user_accounts,roles
          WHERE ${where} AND password_hash='${digest}' AND roles.name='${email === 'tags.stl@gmail.com' ? 'Super-Admin' : 'Admin'}';`
       : `UPDATE user_accounts SET password_hash='${digest}',disabled_at=NULL
-       WHERE ${where} AND ${admin};`
+       WHERE ${where} AND ${admin} AND NOT (${protectedRole});`
   sql(statement)
   if (
     !sql(`SELECT user_id FROM user_accounts WHERE ${where} AND ${admin} AND password_hash='${digest}'`).length

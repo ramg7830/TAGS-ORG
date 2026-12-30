@@ -270,6 +270,11 @@ export async function apply(db, body, person, key, contactQueries, today, commen
     const membershipId = results[contactQueries.length + (address ? 1 : 0)].results[0].id
     return { membershipId, year: Number(year), people: 1 + family.length }
   } catch (e) {
+    if (e.message.includes('Duplicate membership contact'))
+      requireThat(false,
+        'An application or membership already uses this email, phone number or full name. To renew, use your personal renewal link or contact TAGS.',
+        409,
+      )
     if (/UNIQUE constraint failed: memberships\./i.test(e.message)) {
       requireThat(
         false,

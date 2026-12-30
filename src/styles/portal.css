@@ -122,7 +122,24 @@
   cursor: pointer;
   min-height: 36px;
 }
-.tick input {
+.volunteer-groups {
+  min-width: 0;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.volunteer-groups legend {
+  font-weight: 650;
+  padding: 0 4px;
+}
+.volunteer-groups > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 4px 16px;
+  margin-top: 6px;
+}
+.tags-form .tick input {
   accent-color: var(--forest);
   width: 19px;
   height: 19px;

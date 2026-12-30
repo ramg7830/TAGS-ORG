@@ -1,3 +1,4 @@
+import { superIds } from './access.js'
 import { approvalReason, validDeclineReason } from '../src/content/membership.js'
 import { retryWindow } from './membership-email.js'
 import { reminderEligible } from './renewals.js'
@@ -75,24 +76,18 @@ export async function addTrustee(db, body, adminId) {
   return trustee
 }
 
-export async function removeTrustee(db, id, body, adminId, canVacate) {
-  if (!canVacate)
-    requireThat(
-      !(await query(db, 'SELECT 1 FROM trustee_offices WHERE trustee_id=?', id).first()),
-      'Removing an officer also requires Executives Committee delete access.',
-      403,
-    )
-  // The office assignment must still match the one the administrator saw.
+export async function removeTrustee(db, id, body, adminId) {
+  // Recheck the role and the displayed office assignments at write time.
   const removed = await query(
     db,
     `UPDATE trustees SET active=0,updated_at=unixepoch(),updated_by=?
      WHERE id=? AND active=1 AND (SELECT revision FROM trustee_offices LIMIT 1)=?
-       AND (?=1 OR NOT EXISTS(SELECT 1 FROM trustee_offices WHERE trustee_id=trustees.id))
+       AND ? IN (${superIds})
      RETURNING id`,
     adminId,
     id,
     numberOf(body.revision),
-    Number(canVacate),
+    adminId,
   ).first()
   requireThat(removed, 'The team has changed. Refresh and review the current assignments.', 409)
 }
@@ -378,13 +373,14 @@ export async function manualContact(db, body, kind, contactQueries, selectedRef)
   contactQueries.push(
     query(
       db,
-      `INSERT INTO users(first_name,last_name,email,phone,guest_key)
-         VALUES(?,?,?,?,?) ON CONFLICT(guest_key) DO NOTHING`,
+      `INSERT INTO users(first_name,last_name,email,phone,guest_key,name_key)
+         VALUES(?,?,?,?,?,?) ON CONFLICT(guest_key) DO NOTHING`,
       first,
       last,
       email,
       phone,
       key,
+      JSON.stringify([normalizedName(first), normalizedName(last)]),
     ),
   )
   return { key, person: '(SELECT id FROM users WHERE guest_key=?)', memberRef: null }
@@ -397,6 +393,39 @@ export function pledgeCents(body) {
     'Enter a positive USD amount to the cent.',
   )
   return Math.round(Number(amount) * 100)
+}
+
+// Older forms submit a single groupId. Validate the entire selection before
+// writing, then save every assignment in the same transaction.
+export async function volunteerGroups(db, body, eventId, status = 400) {
+  const selection = body.groupIds === undefined ? [body.groupId] : body.groupIds
+  requireThat(Array.isArray(selection) && selection.length > 0 && selection.length <= 12 &&
+    !(body.groupIds !== undefined && body.groupId !== undefined), 'Choose one or more volunteer groups.')
+  const ids = selection.map((id) => numberOf(id))
+  requireThat(new Set(ids).size === ids.length, 'Choose each volunteer group only once.')
+  const { count } = await query(db,
+    `SELECT count(*) AS count FROM event_volunteer_groups
+     WHERE event_id=? AND is_open=1 AND id IN (SELECT value FROM json_each(?))`,
+    eventId, JSON.stringify(ids),
+  ).first()
+  requireThat(count === ids.length, 'Choose open volunteer groups for this event.', status)
+  return ids
+}
+
+export async function signupBatch(db, statements) {
+  try {
+    return await db.batch(statements)
+  } catch (error) {
+    if (/Duplicate RSVP|UNIQUE constraint failed: event_rsvps\./i.test(error.message))
+      requireThat(false, 'An RSVP is already on file for this event. Contact TAGS to change it.', 409)
+    if (/Duplicate volunteer|UNIQUE constraint failed: volunteers\./i.test(error.message))
+      requireThat(false, 'A signup already exists for at least one selected group. No changes were saved. Select only new groups.', 409)
+    if (/UNIQUE constraint failed: contribution_pledges\./i.test(error.message))
+      requireThat(false, 'This pledge is already on file. Refresh the list to see it.', 409)
+    if (/NOT NULL constraint failed: (event_rsvps\.event_id|volunteers\.event_volunteer_group_id)/i.test(error.message))
+      requireThat(false, 'The event or group is no longer open. Refresh the page and try again.', 409)
+    throw error
+  }
 }
 
 // A private ID resolves to its existing user. Manual entry never updates the stored contact.
@@ -456,23 +485,17 @@ export async function submit(db, kind, body, session) {
       today,
     )
   } else if (kind === 'volunteers') {
-    const groupId = numberOf(body.groupId)
+    const ids = await volunteerGroups(db, body, eventId)
     const group = `SELECT id FROM event_volunteer_groups WHERE id=? AND is_open=1 AND event_id IN (${valid})`
-    requireThat(
-      await query(db, group, groupId, eventId, today).first(),
-      'Choose an open group for this event.',
-    )
-    insert = query(
-      db,
-      `INSERT INTO volunteers(user_id,member_id,event_volunteer_group_id,comments)
-      VALUES (${person},?,(${group}),?) ON CONFLICT DO NOTHING`,
-      key,
-      memberRef,
-      groupId,
-      eventId,
-      today,
-      comments,
-    )
+    await signupBatch(db, [
+      ...contactQueries,
+      ...ids.map((id) => query(db,
+        `INSERT INTO volunteers(user_id,member_id,event_volunteer_group_id,comments)
+         VALUES (${person},?,(${group}),?)`,
+        key, memberRef, id, eventId, today, comments,
+      )),
+    ])
+    return
   } else {
     const count = numberOf(body.attendees, 100)
     requireThat([true, false, null, undefined].includes(body.bringing))
@@ -480,7 +503,7 @@ export async function submit(db, kind, body, session) {
       db,
       `INSERT INTO event_rsvps(user_id,member_id,event_id,attendee_count,bringing_bathukamma,comments)
       VALUES (${person},?,(${valid}),?,CASE WHEN (SELECT asks_bathukamma FROM events WHERE id=?)
-      THEN ? END,?) ON CONFLICT DO NOTHING`,
+      THEN ? END,?)`,
       key,
       memberRef,
       eventId,
@@ -491,5 +514,5 @@ export async function submit(db, kind, body, session) {
       comments,
     )
   }
-  await db.batch([...contactQueries, insert])
+  await signupBatch(db, [...contactQueries, insert])
 }

@@ -40,7 +40,7 @@ export default function PasswordForm({ entry, profile, onLogin, onChanged, onCan
     try {
       if (mode === 'forgot') {
         await api('password/forgot', 'POST', { email })
-        show('login', 'If this address has access, check your inbox for a link. It expires in 30 minutes.')
+        show('login', 'If this account is eligible, check your inbox for a reset link. It expires in 30 minutes.')
       } else if (mode === 'login') {
         const result = await api('login', 'POST', { email, key })
         if (result.mustChangePassword) {
