@@ -2467,6 +2467,36 @@ test('staff signup grants remain read-only even with WRITE and DELETE checked', 
   }
 })
 
+test('signup status follows any approved current, future or lifetime term without duplicating signups', async () => {
+  const { call, login, db } = setup()
+  await login()
+  await call('admin/events', 'POST', event, 201)
+  await call('memberships', 'POST', registration, 202)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  const fields = { ...person, eventId: 1, groupId: 1, amount: '10', attendees: 2 }
+  for (const kind of ['volunteers', 'pledges', 'rsvps'])
+    await call(kind, 'POST', { ...fields, requestId: crypto.randomUUID() }, 202)
+  await call('pledges', 'POST', { ...fields, eventId: '', requestId: crypto.randomUUID() }, 202)
+
+  async function check(status) {
+    const eventRows = await call('admin/roster/1')
+    const general = await call('admin/roster/general')
+    for (const rows of [...Object.values(eventRows), general.pledges])
+      assert.deepEqual(rows.map((r) => r.memberStatus), [status])
+  }
+  await check('Active')
+  db.prepare('UPDATE memberships SET membership_year=? WHERE id=1').run(year - 1)
+  await check('Inactive')
+  await call('admin/memberships/1/renew', 'POST', {
+    year: year + 1, age: 36, gender: 'Female', plan: 'single_annual', transactionId: 'next-year',
+  }, 202)
+  await check('Inactive')
+  await call('admin/memberships/2', 'PATCH', { status: 'approved' })
+  await check('Active')
+  db.prepare("UPDATE memberships SET membership_type='life',membership_year=? WHERE id=2").run(year - 2)
+  await check('Active')
+})
+
 test('volunteer and pledge affiliations follow membership links and current trustees', async () => {
   const { call, login, db } = setup()
   await login()
@@ -2487,6 +2517,7 @@ test('volunteer and pledge affiliations follow membership links and current trus
       assert.equal(rows.length, 2)
       assert.equal(rows.find((row) => row.member_id).affiliation, expected)
       assert.equal(rows.find((row) => !row.member_id).affiliation, 'Volunteer')
+      assert.equal(rows.find((row) => !row.member_id).memberStatus, null)
       assert.ok(rows.every((row) => !('trusteeRole' in row)))
     }
   }

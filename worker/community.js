@@ -317,26 +317,34 @@ function withAffiliation({ trusteeRole, ...row }, trusteeNames) {
 
 export async function roster(db, id, keys, admin = false) {
   const signupKey = admin ? 'signup_key AS signupKey,' : ''
+  // Match the directory's isActiveTerm across all approved years for this card.
+  const year = Number(stLouisDate().slice(0, 4))
+  const contact = `${signupKey}member_id,first_name,last_name,email,phone,comments,
+    CASE WHEN member_id IS NULL THEN NULL
+      WHEN EXISTS (SELECT 1 FROM member_cards c JOIN memberships m ON m.user_id=c.user_id
+        WHERE c.member_ref=member_id AND m.status='approved'
+        AND (m.membership_type='life' OR m.membership_year>=?)) THEN 'Active'
+      ELSE 'Inactive' END AS memberStatus`
   const queries = {
     rsvps: query(
       db,
-      `SELECT ${signupKey}member_id,first_name,last_name,email,phone,comments,attendee_count,bringing_bathukamma
+      `SELECT ${contact},attendee_count,bringing_bathukamma
       FROM event_rsvps JOIN users ON users.id=event_rsvps.user_id WHERE event_id=? ORDER BY last_name,first_name`,
-      id,
+      year, id,
     ),
     volunteers: query(
       db,
-      `SELECT ${signupKey}member_id,first_name,last_name,email,phone,comments,${trusteeRole},g.name AS group_name,g.id AS group_id
+      `SELECT ${contact},${trusteeRole},g.name AS group_name,g.id AS group_id
       FROM volunteers v JOIN users u ON u.id=v.user_id
       JOIN event_volunteer_groups g ON g.id=v.event_volunteer_group_id WHERE g.event_id=? ORDER BY group_name,last_name`,
-      id,
+      year, id,
     ),
     pledges: query(
       db,
-      `SELECT ${signupKey}p.member_id,first_name,last_name,email,phone,comments,${trusteeRole},amount_cents
+      `SELECT ${contact},${trusteeRole},amount_cents
       FROM contribution_pledges p JOIN users u ON p.user_id=u.id
       WHERE p.event_id IS ? ORDER BY p.id DESC`,
-      id,
+      year, id,
     ),
   }
   const statements = keys.map((key) => queries[key])

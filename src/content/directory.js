@@ -11,6 +11,10 @@ export const columns = [
   ['activity', 'Status'],
 ]
 
+export function isActiveTerm(m, currentYear) {
+  return m.status === 'approved' && (m.plan === 'life' || m.year >= currentYear)
+}
+
 export function directoryRows(items, currentYear) {
   const visible = items.filter((m) => m.status !== 'cancelled')
   const occupied = new Map()
@@ -21,7 +25,7 @@ export function directoryRows(items, currentYear) {
   }
   return visible.map((m) => {
     const approved = m.status === 'approved'
-    const active = approved && (m.plan === 'life' || m.year >= currentYear)
+    const active = isActiveTerm(m, currentYear)
     const renewalYears = approved && m.plan !== 'life'
       ? [currentYear, currentYear + 1].filter((year) => year > m.year && !occupied.get(m.userId).has(year))
       : []

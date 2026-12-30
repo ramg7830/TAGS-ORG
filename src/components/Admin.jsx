@@ -293,9 +293,10 @@ export default function Admin({ organization, entry, clearEntry }) {
         return
       }
       after?.(response)
-      setData(await api('admin/dashboard'))
+      const dashboard = await api('admin/dashboard')
+      setData(dashboard)
       setVersion((v) => v + 1)
-      setNotice(typeof message === 'function' ? message(response) : message)
+      setNotice(typeof message === 'function' ? message(response, dashboard) : message)
     } catch (e) {
       if (e.status === 401 && data) expire()
       else setError(saved ? 'Saved. Refresh to see the latest changes.' : e.message)
@@ -435,6 +436,7 @@ export default function Admin({ organization, entry, clearEntry }) {
               )}
               {tab === 'members' && (
                 <MemberDirectory
+                  admin={data.isAdmin}
                   requestDelete={requestDelete}
                   items={data.memberships}
                   write={can('members', 'WRITE')}

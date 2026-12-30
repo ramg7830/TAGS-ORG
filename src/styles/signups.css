@@ -41,6 +41,7 @@
 .signup-table td { border-bottom: 1px solid var(--line); }
 .signup-table td:first-child { width: 16%; }
 .signup-member-id { color: var(--forest); font-size: .85rem; font-weight: 600; }
+.signup-member-id .member-status { display: flex; width: fit-content; margin-top: 4px; }
 .signup-contact { width: 23%; }
 .signup-detail { width: 15%; }
 .signup-panel { container-type: inline-size; }

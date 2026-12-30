@@ -2,9 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Pencil, Plus } from 'lucide-react'
 import { api, pledgeRequestId } from '../api'
 import { eventDateLabel, stLouisDate } from '../content/events'
+import { isActiveTerm } from '../content/directory'
 import { signupMembers, memberSuggestions } from '../content/signupMembers'
 import { Dialog } from './Dialogs'
 import { DeleteSignup } from './PermanentDelete'
+import ExcelDownload from './ExcelDownload'
+import { rsvpReport } from '../content/reports'
 
 const labels = {
   rsvps: ['RSVPs', 'RSVP', 'Attendees'],
@@ -53,7 +56,12 @@ function SignupEditor({ kind, event, row, close, busy, save, error, memberships 
     setSubmitted(true)
     const message = labels[kind][1].replace(/^./, (c) => c.toUpperCase()) + (row ? ' updated.' : ' added.')
     save('signups/' + kind + (row ? '/' + row.signupKey : ''), row ? 'PUT' : 'POST', body,
-      (result) => message + (result.memberRef ? ' Linked to ' + result.memberRef + '.' : ''), close)
+      ({ memberRef }, dashboard) => {
+        if (!memberRef) return message
+        const year = Number(stLouisDate().slice(0, 4))
+        const active = dashboard.memberships.some((m) => m.memberRef === memberRef && isActiveTerm(m, year))
+        return message + ' Linked to ' + memberRef + ' · ' + (active ? 'Active' : 'Inactive') + '.'
+      }, close)
   }
 
   return (
@@ -76,7 +84,7 @@ function SignupEditor({ kind, event, row, close, busy, save, error, memberships 
         </label>
         <div className="wide signup-match" aria-live="polite">
           {linked ? (
-            <p className="member-linked">Will link to <strong>{linked.firstName} {linked.lastName}</strong> · {linked.memberRef}</p>
+            <p className="member-linked">Will link to <strong>{linked.firstName} {linked.lastName}</strong> · {linked.memberRef} · {linked.memberStatus}</p>
           ) : choices.length ? (
             <>
               <p>{ambiguous
@@ -85,7 +93,7 @@ function SignupEditor({ kind, event, row, close, busy, save, error, memberships 
               <div className="signup-choices">
                 {choices.map((card) => (
                   <button type="button" key={card.memberRef} onClick={() => choose(card)}>
-                    <span><strong>{card.firstName} {card.lastName}</strong> · {card.memberRef}
+                    <span><strong>{card.firstName} {card.lastName}</strong> · {card.memberRef} · {card.memberStatus}
                       <small>{card.email} · {card.phone}</small>
                     </span>
                     <b>Use member</b>
@@ -164,7 +172,12 @@ export function SignupTable({ kind, rows, event, edit, busy, requestDelete }) {
             <td data-label="Name">
               <strong>{row.first_name} {row.last_name}</strong>
             </td>
-            <td data-label="Member ID" className="signup-member-id">{row.member_id || '—'}</td>
+            <td data-label="Member ID" className="signup-member-id">
+              {row.member_id || '—'}
+              {row.member_id && row.memberStatus && (
+                <span className={'member-status ' + row.memberStatus.toLowerCase()}>{row.memberStatus}</span>
+              )}
+            </td>
             {showAffiliation && <td data-label="Affiliation">{row.affiliation}</td>}
             <td data-label="Contact" className="signup-contact">
               {row.email && <a href={'mailto:' + row.email}>{row.email}</a>}
@@ -254,9 +267,13 @@ export default function Signups({ events, tabs, admin, memberships = [], onExpir
           </select>
         ) : <p>No events available.</p>}
         {admin && rows && (
-          <button className="button button-green" disabled={busy || noGroups} onClick={() => setEditing({ row: null })}>
-            <Plus size={17} /> Add {labels[kind][1]}
-          </button>
+          <div className="record-actions">
+            {kind === 'rsvps' && <ExcelDownload title="Download RSVPs for the selected event"
+              disabled={busy || !rows.length} createReport={() => rsvpReport(current, rows)} />}
+            <button className="button button-green" disabled={busy || noGroups} onClick={() => setEditing({ row: null })}>
+              <Plus size={17} /> Add {labels[kind][1]}
+            </button>
+          </div>
         )}
       </div>
       {scope && !loaded && <p role="status">Loading…</p>}

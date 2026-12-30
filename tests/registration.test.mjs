@@ -169,6 +169,9 @@ test('declined terms appear only in approval history without member IDs or decis
     reviewedAt: 1800000000, reviewedBy: 'Lee Helper', declineReason: 'Duplicate application',
   }]
   const directory = renderToStaticMarkup(createElement(MemberDirectory, { items: declined }))
+  assert.doesNotMatch(directory, /Download Excel/)
+  const adminDirectory = renderToStaticMarkup(createElement(MemberDirectory, { items: declined, admin: true }))
+  assert.match(adminDirectory, /disabled=""[^>]*title="Download all matching memberships across all pages"/)
   assert.match(directory, /No memberships yet/)
   assert.doesNotMatch(directory, /Anu|2027|TAGS-2026-AR1000/)
   const review = (items) => renderToStaticMarkup(createElement(MembershipReview, {
@@ -215,13 +218,14 @@ test('Signups keeps RSVPs and volunteers in tabs while pledges have a separate e
   const { default: Signups, SignupTable } = await vite.ssrLoadModule('/src/components/Signups.jsx')
   for (const kind of ['rsvps', 'volunteers', 'pledges']) {
     const rows = [
-      { member_id: 'TAGS-2026-AR1000', affiliation: 'Member' },
+      { member_id: 'TAGS-2026-AR1000', memberStatus: 'Active', affiliation: 'Member' },
       { member_id: null, affiliation: 'Volunteer' },
-      { member_id: 'TAGS-2026-KP1001', affiliation: 'BOD' },
+      { member_id: 'TAGS-2026-KP1001', memberStatus: 'Inactive', affiliation: 'BOD' },
     ]
     const table = renderToStaticMarkup(createElement(SignupTable, { kind, rows }))
     assert.ok(table.includes('<th scope="col">Member ID</th>'))
-    assert.ok(table.includes('<td data-label="Member ID" class="signup-member-id">TAGS-2026-AR1000</td>'))
+    assert.ok(table.includes('TAGS-2026-AR1000<span class="member-status active">Active</span>'))
+    assert.ok(table.includes('TAGS-2026-KP1001<span class="member-status inactive">Inactive</span>'))
     assert.ok(table.includes('<td data-label="Member ID" class="signup-member-id">—</td>'))
     if (kind === 'rsvps') {
       assert.doesNotMatch(table, /Affiliation/)
@@ -262,12 +266,13 @@ test('signup suggestions combine renewal years, skip unapproved terms and disamb
   const { signupMembers, memberSuggestions } = await import('../src/content/signupMembers.js')
   const member = { firstName: 'Anu Devi', lastName: 'Rao', email: 'anu@example.org', phone: '3145551212',
     status: 'approved', memberRef: 'TAGS-2026-AR1000' }
-  const other = { ...member, firstName: 'Sam', memberRef: 'TAGS-2026-SR1001' }
+  const other = { ...member, firstName: 'Sam', memberRef: 'TAGS-2026-SR1001', year: 2026 }
   const cards = signupMembers([
     { ...member, year: 2026 }, { ...member, year: 2027 }, other,
     { ...member, status: 'pending', memberRef: 'pending' },
     { ...member, status: 'cancelled', memberRef: 'declined' },
-  ])
+  ], 2027)
+  assert.deepEqual(cards.map((card) => card.memberStatus), ['Active', 'Inactive'])
   assert.equal(cards.length, 2)
   assert.equal(memberSuggestions(cards, { firstName: 'Anu  Devi', lastName: 'rao' }).choices.length, 1)
   for (const partial of [{ email: 'ANU@example.org' }, { phone: '+1 (314) 555-1212' }]) {

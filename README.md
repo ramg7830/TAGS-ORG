@@ -68,7 +68,13 @@ To suspend a staff sign-in, a Super-Admin can clear all boxes and choose **Revok
 
 **Email temporary password** sends a new temporary password to the saved sign-in address. Once delivery is accepted and the update succeeds, the old password, sessions and reset links stop working.
 
+## Excel reports
+
+Admins and Super-Admins can select **Download Excel** in **Members** or **Signups → RSVPs**. Members exports all matching terms across pages in the current sort order, including pending applications. Clear filters to include the entire directory. The RSVP report covers the selected event and includes attendee counts, contact details, membership status and comments. Both downloads are generated locally in the browser. Keep these files private.
+
 ## Managing signups
+
+RSVPs, volunteer signups and contribution pledges show **Active** or **Inactive** next to each linked Member ID. An approved lifetime term or an approved annual term for the current St. Louis year or later makes the member active, even for signups made in a previous year. Guests have no Member ID or status badge.
 
 Open **Signups** in the sidebar for **RSVPs** and **Volunteers**, then select the event. For pledges, open **Contribution pledges** in the sidebar and choose an event or **TAGS general fund**. Admins and Super-Admins can add entries for published, draft and past events. Select **Edit** in a row to change the contact, comments, attendee details, volunteer group or pledged amount. An edit applies to the selected signup only. Enter a full name, email or phone to see matching membership contacts. Choose **Use member** to fill the contact fields. A unique match on first name, last name, email and phone links automatically. If multiple Member IDs match all four fields, choose the intended ID. The form previews the link and the save confirmation shows the Member ID. Contacts without a match are saved as guests.
 

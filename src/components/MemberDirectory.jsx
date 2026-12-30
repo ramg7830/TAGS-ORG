@@ -6,6 +6,8 @@ import { MemberDetails } from './MembershipReview'
 import { AgeGender, collectFamily, FamilyMembers, MembershipPayment, MembershipPlan } from './Membership'
 import { MemberReceipt } from './MemberId'
 import { Dialog } from './Dialogs'
+import ExcelDownload from './ExcelDownload'
+import { memberReport } from '../content/reports'
 
 const pageSize = 20
 const emptyFilters = { search: '', activity: '', plan: '', year: '' }
@@ -65,7 +67,7 @@ function MemberActions({ member, save, busy, renew, onReplace }) {
   )
 }
 
-export default function MemberDirectory({ items, events, email, error, ...tools }) {
+export default function MemberDirectory({ items, events, email, error, admin, ...tools }) {
   const [currentYear, setCurrentYear] = useState(localYear)
   const [filters, setFilters] = useState(emptyFilters)
   const [sort, setSort] = useState({ key: 'year', desc: true })
@@ -99,9 +101,13 @@ export default function MemberDirectory({ items, events, email, error, ...tools 
     <>
       <div className="panel-head">
         <h2>Members <span className="trustee-count" aria-live="polite">{matches.length}</span></h2>
-        {Object.values(filters).some(Boolean) && (
-          <button className="text-link" onClick={() => filter()}>Clear filters</button>
-        )}
+        <div className="record-actions">
+          {Object.values(filters).some(Boolean) && (
+            <button className="text-link" onClick={() => filter()}>Clear filters</button>
+          )}
+          {admin && <ExcelDownload title="Download all matching memberships across all pages"
+            disabled={tools.busy || !matches.length} createReport={() => memberReport(matches)} />}
+        </div>
       </div>
       {replacement && rows.some((m) => m.id === replacement.id) && (
         <div className="replacement">

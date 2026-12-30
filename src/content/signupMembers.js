@@ -1,4 +1,6 @@
 import { lookupDetail } from './memberLookup.js'
+import { isActiveTerm } from './directory.js'
+import { stLouisDate } from './events.js'
 
 const name = (value) => (value || '').trim().normalize('NFC').replace(/\s+/g, ' ').toLowerCase()
 
@@ -13,12 +15,15 @@ function identifiers(contact) {
 }
 
 // A member can have several approved years, all sharing a single card.
-export function signupMembers(memberships) {
+export function signupMembers(memberships, currentYear = Number(stLouisDate().slice(0, 4))) {
   const cards = new Map()
   for (const row of memberships) {
-    if (row.status !== 'approved' || !row.memberRef || cards.has(row.memberRef)) continue
+    if (row.status !== 'approved' || !row.memberRef) continue
     const { firstName, lastName, email, phone, memberRef } = row
-    cards.set(memberRef, { firstName, lastName, email, phone, memberRef, keys: identifiers(row) })
+    if (!cards.has(memberRef)) {
+      cards.set(memberRef, { firstName, lastName, email, phone, memberRef, keys: identifiers(row), memberStatus: 'Inactive' })
+    }
+    if (isActiveTerm(row, currentYear)) cards.get(memberRef).memberStatus = 'Active'
   }
   return [...cards.values()]
 }
