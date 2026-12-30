@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, RotateCw, Search } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Mail, RotateCw, Search } from 'lucide-react'
 import { columns, directoryRows, filterMembers, planNames } from '../content/directory'
 import { stLouisDate, upcomingEvents } from '../content/events'
 import { MemberDetails } from './MembershipReview'
@@ -8,6 +8,7 @@ import { MemberReceipt } from './MemberId'
 import { Dialog } from './Dialogs'
 import ExcelDownload from './ExcelDownload'
 import { memberReport } from '../content/reports'
+import { renewalReminder } from '../content/renewalReminder'
 
 const pageSize = 20
 const emptyFilters = { search: '', activity: '', plan: '', year: '' }
@@ -47,7 +48,50 @@ function Renewal({ member, close, save, busy, error, email, events }) {
   )
 }
 
-function MemberActions({ member, save, busy, renew, onReplace }) {
+function ReminderDialog({ member, localPreview, emailConfigured, close, save, busy, error }) {
+  const [year, setYear] = useState(member.renewalYears[0])
+  const [submitted, setSubmitted] = useState(false)
+  const preview = renewalReminder(year, localPreview)
+  function send() {
+    if (busy || !emailConfigured) return
+    setSubmitted(true)
+    save('memberships/' + member.id + '/reminder', 'POST', { year, expectedEmail: member.email },
+      `Email provider accepted the ${year} renewal reminder for ${member.email}.`, close)
+  }
+  return (
+    <Dialog className="renewal-dialog reminder-dialog" title="Send renewal reminder" onDismiss={close}>
+      <h2>Send renewal reminder</h2>
+      <strong>{member.firstName} {member.lastName}</strong>
+      <p>{member.email}</p>
+      <div className="tags-form">
+        <label className="wide">Renewal year
+          <select value={year} disabled={busy} onChange={(e) => {
+            setYear(Number(e.target.value))
+            setSubmitted(false)
+          }}>
+            {member.renewalYears.map((value) => <option key={value}>{value}</option>)}
+          </select>
+        </label>
+        <div className="wide reminder-preview">
+          <strong>{preview.subject}</strong>
+          <p>{preview.text}</p>
+        </div>
+        <p className="wide">The personal link is generated when you send the email.</p>
+        {!emailConfigured ? <p className="wide problem">Email is paused. Configure Resend to send reminders.</p>
+          : localPreview && <p className="wide problem">This sends a real email with a local preview link.</p>}
+        {submitted && error && <p className="wide problem" role="alert">{error}</p>}
+        <div className="record-actions wide">
+          <button type="button" className="button secondary" onClick={close} disabled={busy}>Cancel</button>
+          <button type="button" className="button button-green" onClick={send} disabled={busy || !emailConfigured}>
+            {busy ? 'Sending…' : 'Send email'}
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
+function MemberActions({ member, save, busy, renew, remind, onReplace }) {
   function reissue() {
     if (confirm('Have you verified this member’s identity? This will invalidate their previous autofill code.')) {
       save('memberships/' + member.id + '/reissue', 'POST', {}, 'Replacement issued.', (result) =>
@@ -62,18 +106,26 @@ function MemberActions({ member, save, busy, renew, onReplace }) {
           <RotateCw size={16} /> Renew membership
         </button>
       ) : member.plan !== 'life' && <p>No later term is open for renewal.</p>}
+      {remind && !!member.reminderEligible && member.renewalYears.length > 0 && (
+        member.email ? (
+          <button type="button" className="button secondary" disabled={busy} onClick={remind}>
+            <Mail size={16} aria-hidden="true" /> Send renewal reminder
+          </button>
+        ) : <p>An email address is required for reminders.</p>
+      )}
       <button className="text-link" disabled={busy} onClick={reissue}>Replace autofill code</button>
     </div>
   )
 }
 
-export default function MemberDirectory({ items, events, email, error, admin, ...tools }) {
+export default function MemberDirectory({ items, events, email, error, admin, localPreview, ...tools }) {
   const [currentYear, setCurrentYear] = useState(localYear)
   const [filters, setFilters] = useState(emptyFilters)
   const [sort, setSort] = useState({ key: 'year', desc: true })
   const [replacement, setReplacement] = useState(null)
   const [expanded, setExpanded] = useState(null)
   const [renewing, setRenewing] = useState(null)
+  const [reminding, setReminding] = useState(null)
   const [page, setPage] = useState(0)
   useEffect(() => {
     const timer = setInterval(() => setCurrentYear(localYear()), 60000)
@@ -82,6 +134,7 @@ export default function MemberDirectory({ items, events, email, error, admin, ..
   const rows = useMemo(() => directoryRows(items, currentYear), [items, currentYear])
   const years = [...new Set(rows.map((row) => row.year))].sort((a, b) => b - a)
   const matches = useMemo(() => filterMembers(rows, filters, sort), [rows, filters, sort])
+  const memberCount = new Set(matches.map((row) => row.userId)).size
   const lastPage = Math.max(0, Math.ceil(matches.length / pageSize) - 1)
   const start = Math.min(lastPage, page) * pageSize
   const shown = matches.slice(start, start + pageSize)
@@ -90,7 +143,12 @@ export default function MemberDirectory({ items, events, email, error, admin, ..
     setExpanded(null)
   }
   function filter(key, value) {
-    setFilters(key ? { ...filters, [key]: value } : emptyFilters)
+    const next = key ? { ...filters, [key]: value } : emptyFilters
+    if (next.activity === 'Historical' && !next.year) {
+      if (key === 'activity') next.year = 'all'
+      else next.activity = ''
+    }
+    setFilters(next)
     changePage(0)
   }
   function order(key) {
@@ -100,7 +158,9 @@ export default function MemberDirectory({ items, events, email, error, admin, ..
   return (
     <>
       <div className="panel-head">
-        <h2>Members <span className="trustee-count" aria-live="polite">{matches.length}</span></h2>
+        <h2>Members <span className="trustee-count" aria-live="polite">
+          {memberCount}{matches.length > memberCount && ` · ${matches.length} records`}
+        </span></h2>
         <div className="record-actions">
           {Object.values(filters).some(Boolean) && (
             <button className="text-link" onClick={() => filter()}>Clear filters</button>
@@ -124,14 +184,16 @@ export default function MemberDirectory({ items, events, email, error, admin, ..
               onChange={(e) => filter('search', e.target.value)} />
           </span>
         </label>
-        <label>Status
+        <label>Record status
           <select value={filters.activity} onChange={(e) => filter('activity', e.target.value)}>
             <option value="">All statuses</option><option>Active</option><option>Inactive</option>
+            <option>Pending</option><option>Historical</option>
           </select>
         </label>
         <label>Membership year
           <select value={filters.year} onChange={(e) => filter('year', e.target.value)}>
-            <option value="">All years</option>
+            <option value="">Latest</option>
+            <option value="all">All years</option>
             {years.map((year) => <option key={year}>{year}</option>)}
           </select>
         </label>
@@ -193,7 +255,8 @@ export default function MemberDirectory({ items, events, email, error, admin, ..
                       <MemberDetails member={m} {...tools} />
                       {m.status === 'pending' && <a className="text-link" href="#admin/approvals">View membership approvals →</a>}
                       {tools.write && m.status === 'approved' && (
-                        <MemberActions member={m} onReplace={setReplacement} {...tools} renew={() => setRenewing(m)} />
+                        <MemberActions member={m} onReplace={setReplacement} {...tools} renew={() => setRenewing(m)}
+                          remind={admin ? () => setReminding(m) : null} />
                       )}
                     </td>
                   </tr>
@@ -210,6 +273,10 @@ export default function MemberDirectory({ items, events, email, error, admin, ..
           <button className="button secondary" disabled={!start} onClick={() => changePage(page - 1)}>Previous</button>
           <button className="button secondary" disabled={page >= lastPage} onClick={() => changePage(page + 1)}>Next</button>
         </div>
+      )}
+      {reminding && admin && (
+        <ReminderDialog member={reminding} localPreview={localPreview} close={() => setReminding(null)}
+          error={error} {...tools} />
       )}
       {renewing && tools.write && (
         <Renewal member={renewing} close={() => setRenewing(null)} error={error} email={email} events={events} {...tools} />

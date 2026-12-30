@@ -5,9 +5,14 @@ import { Brand } from './Header'
 import { forms } from '../content/forms'
 import { api, pledgeRequestId } from '../api'
 import { AgeGender, collectFamily, FamilyMembers, MembershipPayment, MembershipPlan } from './Membership'
-import { eventDateLabel, upcomingEvents } from '../content/events'
+import { eventDateLabel, stLouisDate, upcomingEvents } from '../content/events'
 
 const messages = {
+  renewals: [
+    'Submit renewal',
+    'Thank you for renewing!',
+    'Your renewal is pending review. We’ll email you when it’s approved. Your Member ID stays the same.',
+  ],
   memberships: [
     'Submit application',
     'Thank you for applying!',
@@ -46,7 +51,46 @@ function FormPage({ organization, children }) {
   )
 }
 
-export default function Registration({ kind, selected, events, organization, loading, offline }) {
+function RenewalLookup({ link, email, onLoad }) {
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const year = Number(stLouisDate().slice(0, 4))
+  if (!link?.invite || ![year, year + 1].includes(link.year)) {
+    return <p role="alert">Open the personal link from your renewal email or <a className="contact-help"
+      href={'mailto:' + email}>request a new link from TAGS</a>.</p>
+  }
+  async function lookup(e) {
+    e.preventDefault()
+    if (loading) return
+    const memberId = new FormData(e.currentTarget).get('memberId').trim()
+    setLoading(true)
+    setError('')
+    try {
+      const profile = await api('renewals/lookup', 'POST', { ...link, memberId })
+      onLoad({ ...profile, memberId })
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+  return (
+    <form className="tags-form" onSubmit={lookup}>
+      <p className="wide event-choice">Membership year · <strong>{link.year}</strong></p>
+      <label className="wide">Member ID
+        <input name="memberId" autoComplete="off" placeholder="TAGS-…" required maxLength={64} readOnly={loading} />
+      </label>
+      <p className="wide">Use the ID from your membership approval email. <a className="contact-help"
+        href={'mailto:' + email}>Need help finding it?</a></p>
+      {error && <p role="alert" className="wide problem">{error}</p>}
+      <button className="wide button button-green" disabled={loading}>
+        {loading ? 'Loading…' : 'Load member details'} <ArrowRight size={18} />
+      </button>
+    </form>
+  )
+}
+
+export default function Registration({ kind, selected, events, organization, loading, offline, renewalLink }) {
   const receipt = useRef(null)
   const { email } = organization
   const { title } = forms[kind]
@@ -54,7 +98,9 @@ export default function Registration({ kind, selected, events, organization, loa
   useEffect(() => {
     document.title = title + ' | TAGS St. Louis'
   }, [title])
-  const [eventId, setEventId] = useState(kind === 'memberships' ? '' : selected || '')
+  const renewal = kind === 'renewals'
+  const member = kind === 'memberships' || renewal
+  const [eventId, setEventId] = useState(member ? '' : selected || '')
   const requestId = useRef(null)
   const [plan, setPlan] = useState('family_annual')
   const [busy, setBusy] = useState(false)
@@ -64,13 +110,13 @@ export default function Registration({ kind, selected, events, organization, loa
   const [error, setError] = useState('')
   function loadProfile(contact) {
     setProfile(contact)
+    if (renewal && contact) setPlan(contact.plan)
     setError('')
   }
   useEffect(() => {
     if (done) receipt.current?.focus()
   }, [done])
   const volunteer = kind === 'volunteers'
-  const member = kind === 'memberships'
   const pledge = kind === 'pledges'
   const choices = upcomingEvents(events).filter((e) => !volunteer || e.groups?.length)
   const current = choices.find((e) => String(e.id) === String(eventId))
@@ -81,6 +127,11 @@ export default function Registration({ kind, selected, events, organization, loa
     e.preventDefault()
     if (busy || looking || missingEvent) return
     const data = Object.fromEntries(new FormData(e.currentTarget))
+    if (renewal) {
+      data.memberId = profile.memberId
+      data.invite = renewalLink.invite
+      data.year = profile.year
+    }
     if (data.memberId?.trim() && !profile) {
       setError('Select GET to fill in your details, or clear the lookup and enter them manually.')
       return
@@ -100,9 +151,10 @@ export default function Registration({ kind, selected, events, organization, loa
         data.requestId = requestId.current
       }
       await api(kind, 'POST', { ...data, bringing: data.bringing === 'on' })
+      if (renewal) history.replaceState(null, '', location.pathname)
       setDone(true)
     } catch (err) {
-      if (profile && err.status === 404) {
+      if (profile && !renewal && err.status === 404) {
         setProfile(null)
         setError('Please select GET again to confirm your details before submitting.')
       } else setError(err.message)
@@ -126,7 +178,9 @@ export default function Registration({ kind, selected, events, organization, loa
         <>
           <div className="form-kicker">TAGS · Greater St. Louis</div>
           <h1>{title}</h1>
-          {!member && loading ? (
+          {renewal && !profile ? (
+            <RenewalLookup link={renewalLink} email={email} onLoad={loadProfile} />
+          ) : !member && loading ? (
             <p role="status">Loading events…</p>
           ) : !member && offline && (!pledge || eventId) ? (
             <p role="alert">We couldn’t load events. Refresh the page or contact {email}.</p>
@@ -155,7 +209,14 @@ export default function Registration({ kind, selected, events, organization, loa
                   setLooking={setLooking}
                 />
               )}
-              {member && <MembershipPlan plan={plan} onChange={setPlan} />}
+              {renewal && (
+                <div className="wide id-panel">
+                  <strong>{profile.memberId}</strong>
+                  <p>Check your details and enter current ages and payment information for {profile.year}.
+                    If your contact details have changed, <a className="contact-help" href={'mailto:' + email}>contact TAGS</a>.</p>
+                </div>
+              )}
+              {member && <MembershipPlan plan={plan} onChange={setPlan} years={renewal ? [profile.year] : undefined} />}
               {!member && (
                 <label className="wide">
                   {pledge ? 'Direct my pledge to' : 'Event'}
@@ -281,7 +342,7 @@ export default function Registration({ kind, selected, events, organization, loa
                   />
                 </label>
                 {member && <AgeGender />}
-                {member && <Address />}
+                {member && !renewal && <Address />}
               </div>
               {member && (
                 <>

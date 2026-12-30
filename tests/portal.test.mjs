@@ -2173,7 +2173,8 @@ test('admin renewal preserves the previous term, member ID, address and family t
   assert.equal(pending.status, 'pending')
   assert.equal(pending.userId, original.userId)
   assert.equal(pending.email, original.email)
-  assert.equal(pending.memberRef, null)
+  assert.ok(original.memberRef)
+  assert.equal(pending.memberRef, original.memberRef)
   assert.equal(pending.street1, address.street1)
   assert.equal(pending.cashReceipt, null)
   assert.equal(pending.transactionId, null)
@@ -2206,6 +2207,209 @@ test('expired terms can renew for this year with a different plan and a fresh pa
   assert.equal(renewal.amountDueCents, 2500)
   assert.equal(original.year, year - 1)
   assert.equal(original.status, 'approved')
+  assert.ok(original.memberRef)
+  assert.equal(renewal.memberRef, original.memberRef)
+})
+
+test('an admin reminder uses the saved address and the selected year without changing the membership', async (t) => {
+  const { call, login, db, env } = setup()
+  const path = 'admin/memberships/1/reminder'
+  const body = { year, expectedEmail: person.email, to: 'other@example.org', text: 'untrusted text' }
+  await call(path, 'POST', body, 401)
+  await login()
+  await call('memberships', 'POST', registration, 202)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  db.prepare('UPDATE memberships SET membership_year=? WHERE id=1').run(year - 1)
+  await call(path, 'POST', body, 503)
+  const messages = captureEmail(t, env)
+  const [original] = (await call('admin/dashboard')).memberships
+  assert.equal(original.reminderEligible, 1)
+  await call(path, 'POST', { ...body, expectedEmail: 'changed@example.org' }, 409)
+  await call(path, 'POST', { ...body, year: year - 1 }, 409)
+  await call(path, 'POST', { ...body, year: year + 2 }, 409)
+  assert.equal(messages.length, 0)
+  assert.deepEqual(await call(path, 'POST', body), { emailAccepted: true })
+  const [mail] = messages
+  assert.deepEqual(mail.body.to, [person.email])
+  assert.equal(mail.body.reply_to, 'tags.stl@gmail.com')
+  assert.ok(mail.body.subject.includes(String(year)))
+  assert.ok(mail.body.text.includes('https://telanganastl.org/renew?year=' + year + '#invite='))
+  assert.ok(!mail.body.text.includes(original.memberRef))
+  assert.doesNotMatch(mail.body.text, /untrusted text|receipt-2026-F/)
+  await call(path, 'POST', body)
+  assert.equal(messages[1].headers['Idempotency-Key'], mail.headers['Idempotency-Key'])
+  assert.deepEqual(messages[1].body, mail.body)
+  assert.deepEqual((await call('admin/dashboard')).memberships, [original])
+  env.LOCAL_LOGIN = '1'
+  await call(path, 'POST', { ...body, year: year + 1 })
+  assert.ok(messages[2].body.subject.includes('[Local preview]'))
+  assert.ok(messages[2].body.text.includes('http://localhost:8787/renew?year=' + (year + 1) + '#invite='))
+  assert.ok(messages[2].body.text.includes(String(year + 1)))
+})
+
+test('same-day reminder retries deduplicate but a changed personal link gets a fresh send', async (t) => {
+  const { call, login, env } = setup()
+  await login()
+  await call('memberships', 'POST', registration, 202)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  env.LOCAL_LOGIN = '1'
+  const path = 'admin/memberships/1/reminder'
+  const body = { year: year + 1, expectedEmail: person.email }
+  const legacy = 'tags-renewal/local/1/' + body.year + '/' + stLouisDate()
+  const sent = new Map([[legacy, 'original reminder with a new membership link']])
+  const messages = captureEmail(t, env, (n) => {
+    const request = messages[n - 1]
+    const key = request.headers['Idempotency-Key']
+    const payload = JSON.stringify(request.body)
+    if (sent.has(key) && sent.get(key) !== payload)
+      return Response.json({ name: 'invalid_idempotent_request' }, { status: 409 })
+    sent.set(key, payload)
+    return Response.json({ id: 'accepted' })
+  })
+  await call(path, 'POST', body)
+  await call(path, 'POST', body)
+  assert.equal(sent.size, 2)
+  await call('admin/memberships/1/reissue', 'POST', {})
+  await call(path, 'POST', body)
+  assert.notEqual(messages[2].body.text, messages[0].body.text)
+  assert.equal(sent.size, 3)
+})
+
+test('reminder failures describe provider errors without exposing private response details', async (t) => {
+  const { call, login, env } = setup()
+  await login()
+  await call('memberships', 'POST', registration, 202)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  const errors = [
+    [409, 'concurrent_idempotent_requests', /already processing/],
+    [409, 'invalid_idempotent_request', /changed reminder/],
+    [429, 'daily_quota_exceeded', /quota/],
+    [429, 'rate_limit_exceeded', /limiting/],
+    [403, 'validation_error', /sender domain/],
+    [422, 'validation_error', /email address/],
+    [503, 'application_error', /could not confirm/],
+    [200, 'malformed', /did not return/],
+    [0, 'timeout', /connection/],
+  ]
+  captureEmail(t, env, (n) => {
+    const [status, name] = errors[n - 1]
+    if (!status) throw Error('private response')
+    return Response.json({ name, message: 'private response' }, { status })
+  })
+  for (const [, , expected] of errors) {
+    const result = await call('admin/memberships/1/reminder', 'POST',
+      { year: year + 1, expectedEmail: person.email }, 502)
+    assert.match(result.error, expected)
+    assert.doesNotMatch(result.error, /private response/)
+  }
+})
+
+test('personal renewal links verify the member and year, then use normal review, receipts and the same ID', async (t) => {
+  const { call, login, db, env, flush } = setup()
+  await login()
+  await call('memberships', 'POST', { ...registration, address, familyMembers: relatives }, 202)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  db.prepare('UPDATE memberships SET membership_year=? WHERE id=1').run(year - 1)
+  const [member] = (await call('admin/dashboard')).memberships
+  const messages = captureEmail(t, env)
+  await call('admin/memberships/1/reminder', 'POST', { year: year + 1, expectedEmail: person.email })
+  const link = new URL(messages[0].body.text.split('\n').find((line) => line.startsWith('https://')))
+  assert.equal(link.pathname, '/renew')
+  const invitation = {
+    memberId: member.memberRef.toLowerCase(), year: Number(link.searchParams.get('year')),
+    invite: new URLSearchParams(link.hash.slice(1)).get('invite'),
+  }
+  await call('admin/logout', 'POST', {})
+  const lookup = 'renewals/lookup'
+  for (const changes of [{ year }, { invite: null }, { memberId: 'TAGS-8B95F14F22' }, { memberId: person.email },
+    { invite: invitation.invite.slice(0, 11) + '0'.repeat(64) }]) {
+    await call(lookup, 'POST', { ...invitation, ...changes }, 404)
+    await call('renewals', 'POST', { ...invitation, ...changes }, 404)
+  }
+  assert.deepEqual(await call(lookup, 'POST', invitation),
+    { ...person, phone: '3145551212', plan: registration.plan, year: year + 1 })
+  const renewal = {
+    ...invitation, plan: 'single_annual', age: 36, gender: 'Female', paymentMethod: 'cash',
+    email: 'unrelated@example.org', userId: 1, status: 'approved', cashReceived: true,
+  }
+  assert.deepEqual(await call('renewals', 'POST', renewal, 202),
+    { ok: true, year: year + 1, people: 1, emailQueued: true })
+  await flush()
+  await call('renewals', 'POST', renewal, 404)
+  await call(lookup, 'POST', invitation, 404)
+  assert.deepEqual(messages.slice(1).map((m) => m.body.to), [[person.email], ['tags.stl@gmail.com']])
+  await login()
+  const [pending, prior] = (await call('admin/dashboard')).memberships
+  assert.equal(pending.linkedMember, 1)
+  assert.equal(pending.userId, member.userId)
+  assert.equal(pending.email, member.email)
+  assert.equal(pending.year, year + 1)
+  assert.equal(pending.status, 'pending')
+  assert.equal(pending.memberRef, member.memberRef)
+  assert.equal(prior.status, 'approved')
+  await call('admin/memberships/2', 'PATCH', { status: 'approved' }, 409)
+  await call('admin/memberships/2', 'PATCH', { status: 'approved', cashReceived: true })
+  await flush()
+  const [approved] = (await call('admin/dashboard')).memberships
+  assert.equal(approved.memberRef, member.memberRef)
+  assert.ok(approved.cashReceipt)
+  assert.ok(messages.at(-1).body.text.includes(member.memberRef))
+  assert.equal(db.prepare('SELECT count(*) n FROM member_cards').get().n, 1)
+})
+
+test('renewal links expire and changing the card invalidates an open renewal', async (t) => {
+  const { call, login, env } = setup()
+  await login()
+  await call('memberships', 'POST', registration, 202)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  const [member] = (await call('admin/dashboard')).memberships
+  const messages = captureEmail(t, env)
+  await call('admin/memberships/1/reminder', 'POST', { year: year + 1, expectedEmail: member.email })
+  const invite = messages[0].body.text.split('#invite=')[1].split('\n')[0]
+  const request = { invite, memberId: member.memberRef, year: year + 1 }
+  await call('renewals/lookup', 'POST', request)
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  t.mock.timers.tick(15 * 86400000)
+  await call('renewals/lookup', 'POST', request, 404)
+  t.mock.timers.reset()
+  await call('admin/memberships/1/reissue', 'POST', {})
+  await call('renewals/lookup', 'POST', request, 404)
+  await call('renewals', 'POST', request, 404)
+})
+
+test('reminders recheck eligibility and report email failures without sending queued mail', async (t) => {
+  const { call, login, db, env } = setup({ superAdmin: true })
+  await login()
+  await call('memberships', 'POST', registration, 202)
+  await call('admin/memberships/1', 'PATCH', { status: 'approved' })
+  const path = 'admin/memberships/1/reminder'
+  const body = { year: year + 1, expectedEmail: person.email }
+  const messages = captureEmail(t, env, () => new Response(null, { status: 503 }))
+  await call(path, 'POST', { ...body, year }, 409)
+  await call(path, 'POST', body, 502)
+  assert.equal(messages.length, 1)
+  delete env.RESEND_API_KEY
+  await call('admin/memberships/1/renew', 'POST', {
+    year: year + 1, plan: 'single_annual', age: 36, gender: 'Female', transactionId: 'renew-after-preview',
+  }, 202)
+  env.RESEND_API_KEY = 'test-only'
+  assert.ok((await call('admin/dashboard')).memberships.every((m) => !m.reminderEligible))
+  await call(path, 'POST', body, 409)
+  await call('admin/memberships/2/reminder', 'POST', body, 409)
+  db.exec("UPDATE memberships SET status='approved' WHERE id=2")
+  await call(path, 'POST', body, 409)
+  db.prepare("UPDATE memberships SET membership_type='life',membership_year=? WHERE id=2").run(year - 1)
+  await call(path, 'POST', body, 409)
+  await call('admin/memberships/2/reminder', 'POST', body, 409)
+  assert.equal(messages.length, 1)
+})
+
+test('staff with Members READ and WRITE cannot send renewal reminders', async (t) => {
+  const { call, signIn, messages } = await limited(t, { members: ['READ', 'WRITE'] })
+  await signIn()
+  const before = messages.length
+  await call('admin/memberships/1/reminder', 'POST', { year, expectedEmail: person.email }, 403)
+  assert.equal(messages.length, before)
 })
 
 const permanent = { confirm: true }

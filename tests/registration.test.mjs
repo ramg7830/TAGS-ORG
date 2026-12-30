@@ -8,7 +8,7 @@ import { signupFeatures } from '../src/content/permissions.js'
 import { stLouisDate } from '../src/content/events.js'
 import { formKind, forms } from '../src/content/forms.js'
 
-test('all four shared URLs render standalone forms without crypto.randomUUID', async (t) => {
+test('public forms and personal renewal links render without crypto.randomUUID', async (t) => {
   const vite = await createServer({
     configFile: false,
     esbuild: { jsx: 'automatic' },
@@ -21,16 +21,26 @@ test('all four shared URLs render standalone forms without crypto.randomUUID', a
   t.after(() => { delete crypto.randomUUID })
   const year = Number(stLouisDate().slice(0, 4))
   const events = [{ id: 7, title: 'Celebration', date: '2099-05-01', groups: [{ id: 1, name: 'Food' }] }]
-  assert.deepEqual(Object.values(forms).map((form) => form.path), ['/membership', '/volunteer', '/rsvp', '/contribute'])
+  assert.deepEqual(Object.values(forms).map((form) => form.path), ['/membership', '/renew', '/volunteer', '/rsvp', '/contribute'])
   assert.equal(formKind('/'), undefined)
   for (const [kind, { path, title }] of Object.entries(forms)) {
     assert.equal(formKind(path), kind)
     assert.equal(formKind(path + '/'), kind)
-    const html = renderToStaticMarkup(createElement(Registration, { kind, organization, events, selected: '7' }))
+    const html = renderToStaticMarkup(createElement(Registration, {
+      kind, organization, events, selected: '7', renewalLink: { year: year + 1, invite: 'personal-link' },
+    }))
     assert.ok(html.includes('<h1>' + title + '</h1>'))
     assert.match(html, /<form class="tags-form"/)
     assert.doesNotMatch(html, /<dialog/)
-    if (kind === 'memberships') {
+    if (kind === 'renewals') {
+      assert.match(html, /name="memberId"/)
+      assert.match(html, /Load member details/)
+      assert.ok(html.includes(String(year + 1)))
+      assert.doesNotMatch(html, /personal-link|name="transactionId"|Submit application/)
+      const missing = renderToStaticMarkup(createElement(Registration, { kind, organization, events }))
+      assert.match(missing, /request a new link/)
+      assert.doesNotMatch(missing, /<form/)
+    } else if (kind === 'memberships') {
       const options = html.match(/<select name="year"[^>]*>(.*?)<\/select>/)[1]
       assert.equal(options, `<option value="${year}" selected="">${year}</option><option value="${year + 1}">${year + 1}</option>`)
       assert.doesNotMatch(html, /name="memberId"/)
@@ -117,19 +127,63 @@ test('directory tracks the St. Louis year, approval state and available renewal 
   const base = { userId: 1, year: 2026, plan: 'family_annual', memberRef: 'TAGS-2026-AR1000', status: 'approved' }
   const terms = [
     base,
-    { ...base, year: 2027, status: 'pending', memberRef: null },
+    { ...base, year: 2027, status: 'pending' },
     { ...base, userId: 2, year: 2025 },
     { ...base, userId: 2, year: 2026, status: 'cancelled' },
     { ...base, userId: 3, year: 2027 },
     { ...base, userId: 4, year: 2020, plan: 'life' },
   ]
   const rows = directoryRows(terms, 2026)
-  assert.deepEqual(rows.map((row) => row.activity), ['Active', 'Inactive', 'Inactive', 'Active', 'Active'])
+  assert.deepEqual(rows.map((row) => row.activity), ['Active', 'Pending', 'Inactive', 'Active', 'Active'])
+  assert.equal(rows[1].status, 'pending')
   assert.deepEqual(rows.map((row) => row.displayId),
-    [base.memberRef, 'Pending', 'Pending', base.memberRef, base.memberRef])
+    [base.memberRef, base.memberRef, base.memberRef, base.memberRef, base.memberRef])
   assert.deepEqual(rows.map((row) => row.renewalYears), [[], [], [2026, 2027], [], []])
   assert.deepEqual(directoryRows([base], 2026)[0].renewalYears, [2027])
   assert.equal(directoryRows([base], 2027)[0].activity, 'Inactive')
+  assert.equal(directoryRows([base], 2027)[0].displayId, base.memberRef)
+  assert.equal(directoryRows([{ ...base, memberRef: null }], 2027)[0].displayId, '—')
+})
+
+test('only the latest approval can be Active, even when the year filter hides it', async () => {
+  const { directoryRows, filterMembers } = await import('../src/content/directory.js')
+  const original = { id: 1, userId: 5, year: 2025, status: 'approved', plan: 'single_annual', memberRef: 'TAGS-0123456789' }
+  const renewal = { ...original, id: 2, year: 2027, linkedMember: 1 }
+  const rows = (status, year = 2026) => directoryRows([original, { ...renewal, status }], year)
+  assert.deepEqual(rows('pending').map((m) => m.activity), ['Inactive', 'Pending'])
+  assert.deepEqual(rows('cancelled').map((m) => m.activity), ['Inactive'])
+  assert.deepEqual(rows('approved').map((m) => m.activity), ['Historical', 'Active'])
+  assert.deepEqual(rows('approved', 2028).map((m) => m.activity), ['Historical', 'Inactive'])
+  const find = (activity) => filterMembers(rows('approved'), { year: '2025', activity, search: 'TAGS-0123456789' }, { key: 'year' })
+  assert.deepEqual(find('Historical').map((m) => m.year), [2025])
+  assert.deepEqual(find('Active'), [])
+  assert.deepEqual(find('Inactive'), [])
+  const all = (activity, search = '') => filterMembers(rows('approved'), { year: 'all', activity, search }, { key: 'year' })
+  assert.deepEqual(all('Active').map((m) => m.year), [2027])
+  assert.deepEqual(all('', 'active').map((m) => m.year), [2027])
+  assert.deepEqual(all('', 'historical').map((m) => m.year), [2025])
+})
+
+test('Latest shows the complete approved renewal and keeps older application dates in history', async () => {
+  const { directoryRows, filterMembers } = await import('../src/content/directory.js')
+  const old = { userId: 5, memberRef: 'TAGS-0123456789', id: 2, year: 2025, status: 'approved',
+    plan: 'single_annual', submittedAt: 100, reviewedAt: 200, transactionId: 'old-payment' }
+  const renewed = { ...old, id: 11, year: 2027, plan: 'family_annual',
+    submittedAt: 300, reviewedAt: 400, transactionId: 'renewal-payment', linkedMember: 1 }
+  const find = (items, year = '', desc = false) => filterMembers(directoryRows(items, 2026),
+    { search: old.memberRef, year }, { key: 'year', desc })
+  for (const items of [[old, renewed], [renewed, old]]) {
+    const latest = find(items)
+    assert.equal(latest.length, 1)
+    for (const [key, value] of Object.entries(renewed)) assert.equal(latest[0][key], value)
+    assert.equal(latest[0].previousTerm, false)
+    assert.deepEqual(find(items, 'all', true).map((m) => m.id), [11, 2])
+    const [historical] = find(items, '2025')
+    assert.equal(historical.previousTerm, true)
+    assert.equal(historical.reviewedAt, old.reviewedAt)
+  }
+  assert.deepEqual(find([old, { ...renewed, status: 'pending' }]).map((m) => m.id), [2, 11])
+  assert.deepEqual(find([old, { ...renewed, status: 'cancelled' }]).map((m) => m.id), [2])
 })
 
 test('directory combines search with all filters and sorts each column both ways', async () => {
@@ -140,6 +194,7 @@ test('directory combines search with all filters and sorts each column both ways
     { id: 2, userId: 2, status: 'pending', year: 2027, firstName: 'Priya', lastName: 'Kumar',
       email: 'priya@example.org', plan: 'single_annual' },
   ], 2026)
+  assert.equal(rows[1].displayId, 'Pending')
   for (const [key] of columns) {
     const sorted = filterMembers(rows, { search: '' }, { key })
     assert.ok(sorted[0][key] < sorted[1][key])

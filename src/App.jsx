@@ -16,6 +16,10 @@ import { api } from './api'
 const content = getSiteContent()
 const kind = formKind(location.pathname)
 const selected = new URLSearchParams(location.search).get('event')
+const renewalLink = kind === 'renewals' ? {
+  year: Number(new URLSearchParams(location.search).get('year')),
+  invite: new URLSearchParams(location.hash.slice(1)).get('invite'),
+} : null
 
 function adminRoute(id = 0) {
   const hash = location.hash
@@ -95,6 +99,7 @@ export default function App() {
     return (
       <Registration
         kind={kind}
+        renewalLink={renewalLink}
         selected={selected}
         events={events}
         organization={organization}

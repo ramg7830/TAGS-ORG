@@ -1,6 +1,7 @@
+import { publicRenewal } from './renewals.js'
 import { saveSignup } from './signups.js'
 import { removeRecord } from './removal.js'
-import { deliverMembershipEmails } from './membership-email.js'
+import { deliverMembershipEmails, sendRenewalReminder } from './membership-email.js'
 import { servePortrait, savePortrait } from './portraits.js'
 import { forget, remember, sessionHash } from './autofill.js'
 import { lookup, reissue, renew } from './members.js'
@@ -87,7 +88,8 @@ async function api(request, env, url, ctx) {
     const challenge = path === '/api/login/challenge'
     const signin = path === '/api/login' || challenge
     const password = changePassword || path.startsWith('/api/password/')
-    const limiter = signin || password ? env.SIGNINS : path === '/api/member-lookup' ? env.LOOKUPS : env.SUBMISSIONS
+    const lookupRequest = path === '/api/member-lookup' || path === '/api/renewals/lookup'
+    const limiter = signin || password ? env.SIGNINS : lookupRequest ? env.LOOKUPS : env.SUBMISSIONS
     const ip = request.headers.get('CF-Connecting-IP') || 'local'
     const { success } = await limiter.limit({ key: challenge ? 'challenge:' + ip : ip })
     requireThat(success, 'Too many attempts. Please wait a minute and try again.', 429)
@@ -116,9 +118,12 @@ async function api(request, env, url, ctx) {
       )
       return json(contact, 200, usedSession ? undefined : await remember(db, session, cardHash))
     }
-    const publicForm = /^\/api\/(memberships|volunteers|rsvps|pledges)$/.exec(path)
+    if (path === '/api/renewals/lookup') return json(await publicRenewal(env, body, true))
+    const publicForm = /^\/api\/(memberships|renewals|volunteers|rsvps|pledges)$/.exec(path)
     if (publicForm) {
-      const { membershipId, ...result } = (await submit(db, publicForm[1], body, session)) ?? {}
+      const { membershipId, ...result } = (publicForm[1] === 'renewals'
+        ? await publicRenewal(env, body, false)
+        : await submit(db, publicForm[1], body, session)) ?? {}
       if (membershipId && env.RESEND_API_KEY) {
         notify(ctx, env, membershipId)
         result.emailQueued = true
@@ -166,6 +171,7 @@ async function api(request, env, url, ctx) {
       if (can('members')) {
         result.memberships = await membershipList(db)
         result.emailConfigured = Boolean(env.RESEND_API_KEY)
+        if (access.isAdmin) result.localPreview = env.LOCAL_LOGIN === '1'
       }
       const showTrustees = can('trustees') || can('trustees', 'DELETE')
       const showCommittee = can('committee') || canAssign || canVacate
@@ -200,6 +206,11 @@ async function api(request, env, url, ctx) {
       requireThat(env.RESEND_API_KEY, 'Email is paused in this environment.', 503)
       await deliverMembershipEmails(env, numberOf(mail[1]))
       return json({ ok: true })
+    }
+    const reminder = /^\/api\/admin\/memberships\/(\d+)\/reminder$/.exec(path)
+    if (method === 'POST' && reminder) {
+      requireThat(access.isAdmin, 'Only administrators can send renewal reminders.', 403)
+      return json(await sendRenewalReminder(env, numberOf(reminder[1]), body))
     }
     const renewal = /^\/api\/admin\/memberships\/(\d+)\/renew$/.exec(path)
     if (method === 'POST' && renewal) {

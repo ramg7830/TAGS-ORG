@@ -1,6 +1,8 @@
 import { organization } from '../src/content/organization.js'
 import { formatDues, plans, receiptTime } from '../src/content/membership.js'
-import { emailOf, query } from './common.js'
+import { createRenewalInvite } from './renewals.js'
+import { renewalReminder } from '../src/content/renewalReminder.js'
+import { digest, emailOf, hex, Problem, query, requireThat } from './common.js'
 
 const sender = 'TAGS Membership <membership@telanganastl.org>'
 export const retryWindow = 23 * 3600
@@ -77,6 +79,63 @@ function message(row) {
   }
 }
 
+function postEmail(env, key, body) {
+  return fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + env.RESEND_API_KEY,
+      'Content-Type': 'application/json',
+      'Idempotency-Key': key,
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(5000),
+    redirect: 'manual',
+  })
+}
+
+function reminderError(status, name) {
+  if (name === 'invalid_idempotent_request')
+    return 'Resend rejected a changed reminder under an earlier send request. Refresh Members and try again.'
+  if (name === 'concurrent_idempotent_requests')
+    return 'Resend is already processing this reminder. Wait a moment before retrying.'
+  if (name === 'daily_quota_exceeded' || name === 'monthly_quota_exceeded')
+    return 'The Resend email quota has been reached. Try again after it resets.'
+  if (status === 429) return 'Resend is limiting email requests. Wait a moment and try again.'
+  if (status === 401 || status === 403)
+    return 'Resend denied permission to send. Check the API key and verified sender domain.'
+  if (status === 400 || status === 422)
+    return 'Resend rejected this email. Check the member’s email address and sender settings.'
+  return 'Resend could not confirm the reminder. Try again shortly.'
+}
+
+export async function sendRenewalReminder(env, id, { year, expectedEmail }) {
+  requireThat(env.RESEND_API_KEY, 'Email is paused in this environment.', 503)
+  const { email, invite } = await createRenewalInvite(env, id, year, expectedEmail)
+  const local = env.LOCAL_LOGIN === '1'
+  const body = {
+    from: sender, to: [emailOf(email)], reply_to: organization.email,
+    ...renewalReminder(year, local, invite),
+  }
+  // The dated invitation is part of the message. Deduplicate identical retries
+  // without reusing a Resend key when the link, recipient or template changes.
+  const key = 'tags-renewal/' + hex(await digest(JSON.stringify(body)))
+  let response
+  try {
+    response = await postEmail(env, key, body)
+  } catch {
+    throw new Problem(502, 'No confirmation from Resend. Check the connection and try again.')
+  }
+  // Never echo provider text, addresses or invitation links into errors or logs.
+  const result = await response.json().catch(() => null)
+  if (!response.ok) {
+    console.warn('Renewal reminder rejected', response.status)
+    throw new Problem(502, reminderError(response.status, result?.name))
+  }
+  requireThat(typeof result?.id === 'string' && result.id.trim(),
+    'Resend did not return an email confirmation. Try again shortly.', 502)
+  return { emailAccepted: true }
+}
+
 async function send(env, row) {
   // A short lease keeps the scheduled retry and the original request from sending together.
   const lease = await query(
@@ -93,16 +152,7 @@ async function send(env, row) {
   let providerId
   let retry = false
   try {
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + env.RESEND_API_KEY,
-        'Content-Type': 'application/json',
-        'Idempotency-Key': 'tags-membership/' + row.send_key,
-      },
-      body: JSON.stringify(message(row)),
-      signal: AbortSignal.timeout(5000),
-    })
+    const response = await postEmail(env, 'tags-membership/' + row.send_key, message(row))
     if (response.ok) {
       const { id } = await response.json()
       if (typeof id === 'string' && id) providerId = id

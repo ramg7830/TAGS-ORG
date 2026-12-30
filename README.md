@@ -70,7 +70,7 @@ To suspend a staff sign-in, a Super-Admin can clear all boxes and choose **Revok
 
 ## Excel reports
 
-Admins and Super-Admins can select **Download Excel** in **Members** or **Signups → RSVPs**. Members exports all matching terms across pages in the current sort order, including pending applications. Clear filters to include the entire directory. The RSVP report covers the selected event and includes attendee counts, contact details, membership status and comments. Both downloads are generated locally in the browser. Keep these files private.
+Admins and Super-Admins can select **Download Excel** in **Members** or **Signups → RSVPs**. Members exports all matching rows across pages in the current sort order, including pending applications. Select **All years** to include previous terms. The RSVP report covers the selected event and includes attendee counts, contact details, membership status and comments. Both downloads are generated locally in the browser. Keep these files private.
 
 ## Managing signups
 
@@ -107,7 +107,11 @@ Family Annual costs $50 and Single Annual costs $25. Choose **Zelle** (the defau
 
 Open the optional address section to include a mailing address. After submission, the applicant sees a thank-you message. The first approval assigns a Member ID such as `TAGS-2027-AR1000` for Anu Rao. The year comes from the application. Numbers begin at 1000 for each year and follow approval order. Renewals keep the same ID.
 
-Enter contact details directly on the membership application. On RSVP, volunteer and contribution forms, enter your Member ID, registered phone or email, then select **GET**. After a successful lookup, one detail works for 30 minutes in the same browser. Otherwise, confirm one other detail. For shared email and phone combinations, use your Member ID with either contact detail. Existing full codes still work. **Clear** resets the form. **Forget this browser** ends autofill on shared devices. The Zelle transaction ID and event-specific answers must be entered for each new submission.
+New members use **Membership registration** at `/membership`. Returning members open the personal `/renew` link in their reminder and enter the Member ID from their approval email. The link is valid for 14 St. Louis calendar days including the day it was sent, or until the selected year closes. If the link is missing or expired, request a new reminder.
+
+The renewal form loads the primary contact and previous plan and selects the year from the reminder. Confirm the plan, enter current ages, gender and family details, and provide new payment information. Contact TAGS for any corrections to the saved contact details. A submission appears as **Renewal** under **Membership approvals**. The usual payment checks, approval or decline, notifications and cash receipts apply. Approval keeps the same Member ID.
+
+Enter contact details directly on the new membership application. On RSVP, volunteer and contribution forms, enter your Member ID, registered phone or email, then select **GET**. After a successful lookup, one detail works for 30 minutes in the same browser. Otherwise, confirm one other detail. For shared email and phone combinations, use your Member ID with either contact detail. Existing full codes still work. **Clear** resets the form. **Forget this browser** ends autofill on shared devices. The Zelle transaction ID and event-specific answers must be entered for each new submission.
 
 Members can skip **GET** and enter their first name, last name, email and phone directly. When all four details match one membership contact, TAGS saves the short Member ID with the submission. Admins see it under **Signups** or **Contribution pledges**. Other entries are saved as guests.
 
@@ -117,7 +121,13 @@ An administrator can replace a lost code from **Members → expand the approved 
 
 Use the left navigation in Admin to open **Members** (`/#admin/members`) or **Membership approvals** (`/#admin/approvals`). On small screens, open the menu above the page. The number beside approvals counts applications awaiting review.
 
-Members shows one row per pending or approved application. Search by name, ID, email or phone, combine status, year and type filters, and select a column heading to reverse its sort order. Expand a row to see contact, family and payment details. Approved applications show who approved them. Pending applications show email delivery status. Approved annual terms for the current or a later St. Louis year and approved lifetime memberships are Active. All other rows are Inactive and show **Pending** in the ID column.
+Members defaults to **Latest**, showing each member’s most recent approved membership year and any applications still awaiting review. Expand a row to see that application’s contact, family, payment, submission and review details. Choose **All years** or a specific year to see earlier terms. Search by name, ID, email or phone, combine status, year and type filters, and select a column heading to reverse its sort order.
+
+**Record status** distinguishes membership years in the directory and Excel report. Only the latest approved record shows **Active** or **Inactive**, based on the member’s approved coverage. Earlier approvals show **Historical** even when you filter to a single past year. Applications awaiting review show **Pending** and leave the last approval in place. The heading counts each person once and shows the number of records when someone has multiple matching years. Select **Historical** to see earlier records across all years.
+
+The directory and Excel report keep the original Member ID visible for expired terms and renewals awaiting approval. The Member ID column shows **Pending** only for an applicant awaiting first approval who has no ID yet.
+
+To email one member, expand their latest approved annual term and choose **Send renewal reminder**. Admins and Super-Admins can select an available renewal year, check the recipient and preview the message before choosing **Send email**. This does not create a renewal or change membership status. A later pending application or lifetime membership prevents reminders. Identical retries use the same Resend idempotency key. A changed recipient, message or personal link creates a new send request. A configured local preview sends real email with a localhost link.
 
 To renew any time, expand an approved annual term and choose **Renew membership**. Select an available later year (this year or next), check ages and family members, choose the plan and enter fresh payment details. Pending and approved terms already on file for that contact are excluded. Submit the renewal, then verify payment under **Membership approvals**. Approval keeps the existing Member ID and earlier records intact.
 

@@ -437,6 +437,7 @@ export default function Admin({ organization, entry, clearEntry }) {
               {tab === 'members' && (
                 <MemberDirectory
                   admin={data.isAdmin}
+                  localPreview={data.localPreview}
                   requestDelete={requestDelete}
                   items={data.memberships}
                   write={can('members', 'WRITE')}

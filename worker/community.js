@@ -1,5 +1,6 @@
 import { approvalReason, validDeclineReason } from '../src/content/membership.js'
 import { retryWindow } from './membership-email.js'
+import { reminderEligible } from './renewals.js'
 import { decodePortrait, portraitUrl } from './portraits.js'
 import { apply, lookup, matchMember, normalizedName } from './members.js'
 import { field, emailOf, query, requireThat, numberOf, digest, hex } from './common.js'
@@ -215,6 +216,7 @@ export async function membershipList(db) {
       db,
       `SELECT m.id, m.user_id AS userId, m.membership_type AS plan, m.membership_year AS year,
       m.submitted_at AS submittedAt, m.linked_member AS linkedMember,
+      (${reminderEligible}) AS reminderEligible,
       m.amount_due_cents AS amountDueCents, m.applicant_age AS age, m.applicant_gender AS gender,
       (SELECT json_group_array(json_object('firstName',f.first_name,'lastName',f.last_name,
         'age',f.age,'gender',f.gender) ORDER BY f.position)
@@ -234,7 +236,7 @@ export async function membershipList(db) {
       a.street1,a.street2,a.city,a.county,a.state,a.zip,a.country
     FROM memberships m JOIN users u ON m.user_id=u.id
     LEFT JOIN addresses a ON a.id=coalesce(m.address_id, CASE WHEN m.linked_member=1 THEN u.address_id END)
-    LEFT JOIN member_cards c ON c.user_id=u.id AND m.status='approved'
+    LEFT JOIN member_cards c ON c.user_id=u.id AND m.status<>'cancelled'
     LEFT JOIN membership_payments p ON p.membership_id=m.id AND p.payment_type='cash' AND p.received_by IS NOT NULL
     LEFT JOIN users receiver ON receiver.id=p.received_by
     LEFT JOIN users reviewer ON reviewer.id=m.reviewed_by

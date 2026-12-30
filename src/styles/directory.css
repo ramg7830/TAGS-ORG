@@ -98,6 +98,8 @@
 .member-status::before { content: ''; width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
 .member-status.active { color: #15583e; background: #ddf1e4; }
 .member-status.inactive { color: #645851; background: #f0ebe5; }
+.member-status.historical { color: #40556a; background: #e7edf4; }
+.member-status.pending { color: #764c0c; background: #fff0ca; }
 .member-table .member-expansion td {
   padding: 22px;
   border-bottom: 1px solid var(--line);
@@ -134,6 +136,9 @@
 .renewal-dialog .close { background: var(--cream); color: var(--wine); }
 .renewal-dialog p { margin-top: 6px; }
 .renewal-dialog .record-actions { justify-content: flex-end; }
+.reminder-dialog { overflow-wrap: anywhere; }
+.reminder-preview { padding: 16px; background: var(--cream); border-radius: 8px; font-size: .93rem; }
+.reminder-preview p { white-space: pre-line; line-height: 1.5; margin-top: 12px; }
 @media (max-width: 1150px) {
   .admin-main:not(.login-main) { grid-template-columns: 210px minmax(0, 1fr); gap: 16px; }
   .member-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
